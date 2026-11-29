@@ -27,6 +27,8 @@ type File struct {
 	Folder  string `json:"folder"` // konfigurierter Wurzelordner
 	Missing bool   `json:"-"`
 	Probe   *Probe `json:"probe,omitempty"` // technische Daten (ffprobe), nachgeladen
+	// Remote: Sendung aus der Mediathek (keine Datei auf der NAS, siehe SyncMediathek).
+	Remote *RemoteRef `json:"remote,omitempty"`
 }
 
 // Item is a library object (Film, Episode, Heimvideo). Mehrere Dateien mit
@@ -68,6 +70,10 @@ type Show struct {
 	FSK       *int   `json:"fsk,omitempty"` // manuell gesetzte FSK
 	// CustomTitle: in der Weboberfläche von Hand gesetzter Titel (hat Vorrang).
 	CustomTitle string `json:"custom_title,omitempty"`
+	// ChannelPoster: Bild des Senders für Mediathek-Serien, wenn die
+	// Metadaten-Suche kein Plakat hat (ChannelPosterAt: letzter Versuch).
+	ChannelPoster   string `json:"channel_poster,omitempty"`
+	ChannelPosterAt int64  `json:"channel_poster_at,omitempty"`
 }
 
 // WatchState per user and file.
@@ -135,7 +141,26 @@ func Open(path string) (*Index, error) {
 		return nil, err
 	}
 	ix.rebuild()
+	ix.dropTestLiveTV()
 	return ix, nil
+}
+
+// dropTestLiveTV entfernt Live-TV-Sender aus Testpaketen nach 0.6.8 (Pfade
+// unter /livetv/, die Funktion wurde wieder entfernt).
+func (ix *Index) dropTestLiveTV() {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	n := 0
+	for id, f := range ix.data.Files {
+		if strings.HasPrefix(f.Path, "/livetv/") {
+			ix.removeFileLocked(id)
+			n++
+		}
+	}
+	if n > 0 {
+		_ = ix.saveLocked()
+		log.Printf("library: %d Live-TV-Sender aus Testpaketen entfernt", n)
+	}
 }
 
 func (ix *Index) rebuild() {
@@ -299,6 +324,9 @@ func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 	for id, f := range ix.data.Files {
 		if _, ok := seen[f.Path]; ok {
 			continue
+		}
+		if f.Remote != nil {
+			continue // Mediathek-Sendung (SyncMediathek), keine Datei
 		}
 		if configured[f.Folder] && !reachable[f.Folder] {
 			continue // Wurzel nicht erreichbar → nichts löschen
@@ -782,9 +810,26 @@ func (ix *Index) Stats() map[string]any {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	kinds := map[string]int{}
+	remote := 0
+	shows := map[int]bool{} // Serien mit Folgen auf der NAS (ohne Mediathek-Serien)
 	for _, it := range ix.data.Items {
+		if len(it.FileIDs) > 0 {
+			if f := ix.data.Files[it.FileIDs[0]]; f != nil && f.Remote != nil {
+				remote++ // Mediathek: eigene Zahl
+				continue
+			}
+		}
 		kinds[it.Kind]++
+		if it.Kind == "episode" && it.ShowID != 0 {
+			shows[it.ShowID] = true
+		}
 	}
-	return map[string]any{"files": len(ix.data.Files), "items": kinds, "shows": len(ix.data.Shows),
+	files := 0
+	for _, f := range ix.data.Files {
+		if f.Remote == nil {
+			files++
+		}
+	}
+	return map[string]any{"files": files, "items": kinds, "shows": len(shows), "mediathek": remote,
 		"last_scan": ix.LastScan, "scan_errors": ix.LastErr, "scanning": ix.scanning}
 }

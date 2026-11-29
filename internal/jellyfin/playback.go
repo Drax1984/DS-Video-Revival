@@ -541,6 +541,9 @@ func fileBitrate(f library.File) int64 {
 }
 
 func sourceName(f library.File, n int) string {
+	if f.IsRemote() {
+		return f.Remote.Channel + " Mediathek"
+	}
 	if n <= 1 {
 		return strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))
 	}
@@ -565,7 +568,7 @@ func (h *Handler) mediaSources(x *req, it library.Item, files []library.File, op
 	canTranscode := h.S.HLS != nil && h.S.HLS.FFmpeg != ""
 	progressive := opts != nil && prof.progressiveOnly()
 	for _, f := range files {
-		cont := container(f.Path)
+		cont := fileContainer(f)
 		vcodec, acodec := "", ""
 		if f.Probe != nil && f.Probe.OK {
 			vcodec, acodec = f.Probe.VideoCodec, f.Probe.AudioCodec
@@ -625,6 +628,18 @@ func (h *Handler) mediaSources(x *req, it library.Item, files []library.File, op
 		}
 		if defAudio >= 0 {
 			src["DefaultAudioStreamIndex"] = defAudio
+		}
+		if stream.IsRemoteHLS(f.Source()) {
+			// Livestream/HLS-Sendung: die Liste des Senders über master.m3u8
+			// (Player lädt Teillisten und Segmente beim Sender, ohne FFmpeg).
+			src["SupportsDirectPlay"], src["SupportsDirectStream"], src["SupportsTranscoding"] = false, false, true
+			src["IsInfiniteStream"] = fileDuration(f, it) <= 0
+			if opts != nil {
+				src["TranscodingUrl"] = h.transcodingURL(x, it, f, opts, []string{"ContainerNotSupported"})
+				src["TranscodingSubProtocol"], src["TranscodingContainer"] = "hls", "ts"
+			}
+			out = append(out, src)
+			continue
 		}
 		if progressive && !direct {
 			// Herunterladen in der App: fertige Umwandlung der Mediathek (MP4)
@@ -845,7 +860,7 @@ func (h *Handler) playbackInfo(x *req, id string) {
 	}
 	for i, f := range files { // technische Daten nachladen (wie die Weboberfläche)
 		if h.S.FFprobe != "" && (f.Probe.NeedsProbe(h.S.FFprobe) || f.Probe.NeedsProfiles(h.S.FFprobe)) {
-			files[i].Probe = library.RunProbe(h.S.FFprobe, f.Path)
+			files[i].Probe = library.ProbeFile(h.S.FFprobe, f)
 			h.S.Lib.SetProbe(f.ID, files[i].Probe)
 		}
 	}
@@ -934,11 +949,15 @@ func (h *Handler) streamFile(x *req, itemID string, download bool) {
 		return
 	}
 	if download {
+		if stream.IsRemoteHLS(f.Source()) {
+			jsonError(x.w, http.StatusBadRequest, "Livestream – nicht herunterladbar")
+			return
+		}
 		if !h.S.MayDownload(x.sess) {
 			jsonError(x.w, http.StatusForbidden, "Herunterladen nicht erlaubt")
 			return
 		}
-		x.w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(f.Path)}))
+		x.w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": library.FileName(it, f)}))
 	}
 	key := x.sess.Key
 	tok := "jfraw:" + strconv.Itoa(f.ID)
@@ -947,7 +966,7 @@ func (h *Handler) streamFile(x *req, itemID string, download bool) {
 	defer h.S.Conns().End(key, true)
 	w, done := h.track(x, makeID(kItem, uint64(it.ID)), f.Size)
 	defer done()
-	stream.ServeRaw(vs.GuardWriter(w, gone), x.r, f.Path)
+	stream.ServeRaw(vs.GuardWriter(w, gone), x.r, f.Source())
 }
 
 // ---------- HLS (Umwandlung) ----------
@@ -970,14 +989,36 @@ func serveText(w http.ResponseWriter, r *http.Request, name, body string) {
 
 // master: /videos/{id}/master.m3u8 – Übersichtsliste mit einer Variante.
 func (h *Handler) master(x *req, itemID string) {
+	if h.remoteHLS(x, itemID) {
+		return
+	}
 	if _, body, ok := h.hlsStart(x, itemID); ok {
 		serveText(x.w, x.r, "master.m3u8", body)
 	}
 }
 
+// remoteHLS: Livestream/HLS-Sendung der Mediathek – Liste des Senders statt
+// Umwandlung (true = beantwortet).
+func (h *Handler) remoteHLS(x *req, itemID string) bool {
+	f, it, ok := h.fileFor(x, itemID, x.Q("MediaSourceId"))
+	if !ok || !stream.IsRemoteHLS(f.Source()) {
+		return false
+	}
+	if h.S.ConnBlocked(x.sess) {
+		jsonError(x.w, http.StatusForbidden, "Konto ist auf einem anderen Gerät aktiv")
+		return true
+	}
+	h.S.Conns().Play(x.sess.Key, "jfhls:"+strconv.Itoa(f.ID), h.title(it))
+	stream.ServeRemoteHLS(x.w, x.r, f.Source())
+	return true
+}
+
 // mainPlaylist: /videos/{id}/main.m3u8 – direkt die Liste der Segmente, ohne
 // master.m3u8 davor (so bekommen es auch die DS-video-Apps).
 func (h *Handler) mainPlaylist(x *req, itemID string) {
+	if h.remoteHLS(x, itemID) {
+		return
+	}
 	if j, _, ok := h.hlsStart(x, itemID); ok {
 		h.S.HLS.ServeFileRanged(x.w, x.r, j, "index.m3u8", "hls/"+j.ID+"/")
 	}
@@ -1015,7 +1056,7 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 		return nil, "", false
 	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" {
-		f.Probe = library.RunProbe(h.S.FFprobe, f.Path)
+		f.Probe = library.ProbeFile(h.S.FFprobe, f)
 		h.S.Lib.SetProbe(f.ID, f.Probe)
 	}
 	caps := stream.Caps{Name: "android", Containers: map[string]bool{}, Video: map[string]bool{"h264": true}, Audio: map[string]bool{"aac": true}}
@@ -1028,7 +1069,7 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 	for _, a := range x.QList("AudioCodec") {
 		caps.Audio[strings.ToLower(a)] = true
 	}
-	d := stream.Decide(f.Probe, f.Path, caps)
+	d := stream.Decide(f.Probe, f.Source(), caps)
 	if d.Mode == stream.ModeDirect {
 		d = stream.Decision{Mode: stream.ModeRemux, CopyVideo: true, CopyAudio: f.Probe == nil || stream.HLSAudioCopy(f.Probe.AudioCodec, caps),
 			HEVC: f.Probe != nil && f.Probe.VideoCodec == "hevc", Client: caps.Name, Reason: "Jellyfin-App: HLS gewünscht"}
@@ -1095,7 +1136,7 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 		start = 0 // ohne Laufzeit keine durchsuchbare Liste – Positionen wären sonst verschoben
 	}
 	h.stopSession(skey)
-	j, err := h.S.HLS.Start(x.sess.Account, f.Path, d, start, audio)
+	j, err := h.S.HLS.Start(x.sess.Account, f.Source(), d, start, audio)
 	if err != nil {
 		log.Printf("jellyfin: Umwandlung für %q nicht gestartet: %v", x.sess.Account, err)
 		jsonError(x.w, http.StatusServiceUnavailable, err.Error())
@@ -1163,7 +1204,7 @@ func (h *Handler) masterPlaylist(j *stream.Job, f library.File, d stream.Decisio
 	if fps > 0 {
 		attrs = append(attrs, fmt.Sprintf("FRAME-RATE=%.3f", fps))
 	}
-	attrs = append(attrs, "VIDEO-RANGE="+h.S.HLS.VideoRange(f.Path, d.CopyVideo))
+	attrs = append(attrs, "VIDEO-RANGE="+h.S.HLS.VideoRange(f.Source(), d.CopyVideo))
 	return "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:" + strings.Join(attrs, ",") + "\nhls/" + j.ID + "/index.m3u8\n"
 }
 

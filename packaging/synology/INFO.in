@@ -1,7 +1,7 @@
 package="dsvideorevival"
 version="@VERSION@"
 os_min_ver="7.2-64561"
-arch="noarch"
+arch="@ARCH@"
 displayname="DS Video Revival"
 description="Kompatibler Server für die Original-DS-Video-Apps (iOS, Android, Android TV, Apple TV) nach dem Wegfall von Video Station. Wie früher erreichen die Apps die NAS über die normale DSM-Adresse (ohne Portangabe); DSM reicht ihre Aufrufe an dieses Paket weiter. Optional auch für Jellyfin-Apps (Infuse, Swiftfin, Jellyfin für Android TV). Eigenständige Neuentwicklung, enthält keine Synology-Software, kein offizielles Synology-Produkt."
 description_enu="Compatible server for the original DS video apps after the removal of Video Station. As before, the apps connect to the regular DSM address; DSM forwards their requests to this package. Optionally also for Jellyfin apps (Infuse, Swiftfin, Jellyfin for Android TV). Independent implementation, contains no Synology software, not affiliated with Synology."

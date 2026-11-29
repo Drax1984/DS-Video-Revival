@@ -71,6 +71,7 @@ type Job struct {
 	heads      map[int]int // je Lauf: letztes lückenlos fertiges Segment
 	want       int         // zuletzt vom Player angefordertes Segment (-1 = keins)
 	paused     bool        // FFmpeg angehalten (weit genug voraus)
+	parked     bool        // nach Inaktivität beendet, Segmente gelöscht (entstehen bei Bedarf neu)
 	pruned     int         // Segmente darunter sind gelöscht
 }
 
@@ -364,6 +365,7 @@ func (m *HLSManager) launch(j *Job, audioIndex int, hw bool) error {
 	if fast4K := j.Decision.Classic && j.Decision.Fast4K && !hw && !j.Decision.CopyVideo; fast4K {
 		args = append(args, "-skip_loop_filter", "all")
 	}
+	args = append(args, InputOpts(j.Src)...)
 	args = append(args, "-i", j.Src, "-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", audioIndex), "-sn", "-dn")
 	if outSS != "" {
 		args = append(args, "-ss", outSS)
@@ -785,22 +787,83 @@ func (m *HLSManager) Count() int {
 	return len(m.jobs)
 }
 
+// parkFor: so lange bleibt eine angehaltene durchsuchbare Liste abrufbar
+// (Pause, großer Puffer des Players), danach wird sie ganz entfernt.
+const parkFor = 6 * time.Hour
+
 func (m *HLSManager) reap() {
 	m.mu.Lock()
 	var stale []string
+	var idleVOD []*Job
 	for id, j := range m.jobs {
 		j.mu.Lock()
-		idle := time.Since(j.lastUse)
+		idle, parked := time.Since(j.lastUse), j.parked
 		j.mu.Unlock()
-		if idle > m.IdleTimeout {
+		switch {
+		case idle <= m.IdleTimeout:
+		case j.VOD && idle <= parkFor:
+			if !parked {
+				idleVOD = append(idleVOD, j)
+			}
+		default:
 			stale = append(stale, id)
 		}
 	}
 	m.mu.Unlock()
+	for _, j := range idleVOD {
+		m.park(j)
+	}
 	for _, id := range stale {
 		log.Printf("hls: Sitzung %s beendet (inaktiv)", id[:8])
 		m.Stop(id)
 	}
+}
+
+// park: Ruft der Player eine durchsuchbare Liste eine Weile nicht ab (Pause
+// oder er spielt aus einem großen Puffer), wird FFmpeg beendet und die
+// Segmente werden gelöscht – die Liste bleibt aber gültig. Fragt der Player
+// danach weiter, entstehen die Segmente ab dort neu (ensureSegment). Bisher
+// war die Sitzung dann weg und die Wiedergabe brach ab.
+func (m *HLSManager) park(j *Job) {
+	j.mu.Lock()
+	if j.parked {
+		j.mu.Unlock()
+		return
+	}
+	j.parked = true
+	cancel, done := j.cancel, j.done
+	j.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+	}
+	j.mu.Lock()
+	if !j.parked { // inzwischen wieder abgerufen und neu gestartet
+		j.mu.Unlock()
+		return
+	}
+	j.pick, j.paused = nil, false
+	j.mu.Unlock()
+	ents, _ := os.ReadDir(j.Dir)
+	for _, e := range ents {
+		if n := e.Name(); strings.HasSuffix(n, ".m4s") || strings.HasSuffix(n, ".ts") {
+			_ = os.Remove(filepath.Join(j.Dir, n))
+		}
+	}
+	log.Printf("hls: Sitzung %s ruht (inaktiv) – geht beim nächsten Abruf weiter", j.ID[:8])
+}
+
+// InputOpts: FFmpeg-Optionen vor -i. Internetquellen (Mediathek): nach einem
+// Abbruch an derselben Stelle neu verbinden – die Server der Sender kappen
+// lange oder stockende Verbindungen, FFmpeg hielt die Sendung sonst für zu Ende.
+func InputOpts(src string) []string {
+	if strings.HasPrefix(src, "http://") || strings.HasPrefix(src, "https://") {
+		return []string{"-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "10", "-rw_timeout", "20000000"}
+	}
+	return nil
 }
 
 // ServeFile serves index.m3u8 / init.mp4 / segNNNNN.m4s. Playlist-Einträge
@@ -1126,7 +1189,7 @@ func (m *HLSManager) restartAt(j *Job, k int) error {
 		}
 	}
 	j.mu.Lock()
-	j.runStart, j.done, j.err = k, make(chan struct{}), nil
+	j.runStart, j.done, j.err, j.parked = k, make(chan struct{}), nil, false
 	j.gen++
 	j.mu.Unlock()
 	return m.launch(j, j.audioIndex, j.HW)

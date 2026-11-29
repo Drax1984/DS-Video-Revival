@@ -64,7 +64,7 @@ func (ix *Index) MetaTargets(retryNotFound time.Duration) []MetaTarget {
 				out = append(out, MetaTarget{Kind: "movie", ID: it.ID, Title: it.Title, Year: it.Year, Meta: it.Meta})
 			}
 		case "episode":
-			if need(it.Meta) && it.Episode > 0 {
+			if need(it.Meta) && it.Episode > 0 && !ix.remoteLocked(it) { // Mediathek: eigene Angaben
 				out = append(out, MetaTarget{Kind: "episode", ID: it.ID, ShowID: it.ShowID, Season: it.Season, Episode: it.Episode, Meta: it.Meta})
 			}
 		}
@@ -97,7 +97,7 @@ func (ix *Index) ClearMeta(id int) {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
 	for _, it := range ix.data.Items {
-		if (id == 0 || it.ID == id) && (it.Meta == nil || !it.Meta.Locked || id != 0) {
+		if (id == 0 || it.ID == id) && (it.Meta == nil || !it.Meta.Locked || id != 0) && !ix.remoteLocked(it) {
 			it.Meta = nil
 		}
 	}
@@ -122,13 +122,17 @@ func (it Item) PosterPath() string {
 	return ""
 }
 
-// PosterPath: bestes gültiges Plakat einer Serie (lokal vor Metadaten).
+// PosterPath: bestes gültiges Plakat einer Serie (lokal vor Metadaten vor
+// dem Bild des Senders bei Mediathek-Serien).
 func (sh Show) PosterPath() string {
 	if sh.Poster != "" && ValidImage(sh.Poster) {
 		return sh.Poster
 	}
 	if sh.Meta != nil && ValidImage(sh.Meta.Poster) {
 		return sh.Meta.Poster
+	}
+	if sh.ChannelPoster != "" && ValidImage(sh.ChannelPoster) {
+		return sh.ChannelPoster
 	}
 	return ""
 }

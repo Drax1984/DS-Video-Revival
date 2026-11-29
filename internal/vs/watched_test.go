@@ -76,6 +76,17 @@ func TestRecentlyWatched(t *testing.T) {
 	ep, _ := s.Lib.Items(libraryQueryEpisode("Dark"))
 	set(ep[0].FileIDs[0])
 
+	// Fortsetzen (DS video für Android TV): Position und Anteil an der Datei
+	items, _ := s.Lib.Items(libraryQueryTitle("Film A"))
+	s.Lib.SetProbe(items[0].FileIDs[0], &library.Probe{OK: true, Duration: 600, Container: "mkv"})
+	info := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.Movie"}, "version": {"1"}, "method": {"getinfo"}, "_sid": {sid},
+		"id": {strconv.Itoa(items[0].ID)}, "additional": {`["file","watched_ratio"]`}})
+	mv := info["data"].(map[string]any)["movie"].([]any)[0].(map[string]any)
+	f0 := mv["additional"].(map[string]any)["file"].([]any)[0].(map[string]any)
+	if f0["position"] != float64(60) || f0["watched_ratio"] != 0.1 {
+		t.Fatalf("Datei für Fortsetzen: position=%v watched_ratio=%v", f0["position"], f0["watched_ratio"])
+	}
+
 	if got := list("SYNO.VideoStation2.Movie", "movie", watched); len(got) != 2 || got[0] != "Film B" || got[1] != "Film A" {
 		t.Fatalf("Zuletzt gesehen (VS2): %v", got)
 	}

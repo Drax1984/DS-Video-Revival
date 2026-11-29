@@ -608,7 +608,7 @@ func TestWebClient(t *testing.T) {
 		}
 		resp.Body.Close()
 	}
-	for _, f := range []string{"/web/", "/web/index.html", "/web/main.dsvr.bundle.js", "/web/main.dsvr.bundle.js?deferred=true&ts=1", "/web/app.js", "/web/style.css", "/web/hls.light.min.js", "/web/logo.webp"} {
+	for _, f := range []string{"/web/", "/web/index.html", "/web/main.dsvr.bundle.js", "/web/main.dsvr.bundle.js?deferred=true&ts=1", "/web/app.js", "/web/style.css", "/web/hls.min.js", "/web/hls.light.min.js", "/web/logo.webp"} {
 		resp, err := http.Get(e.ts.URL + f)
 		if err != nil || resp.StatusCode != 200 {
 			t.Fatalf("%s: %v %v", f, err, resp)

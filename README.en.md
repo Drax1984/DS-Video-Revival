@@ -19,6 +19,8 @@ address as DSM, no port needed, sign-in with your DSM account.
 - Movies, TV shows, home videos and TV recordings, multiple libraries – posters, backdrops, plot, cast, age rating, IMDb rating
 - Playback: direct, HLS remux or transcoded to H.264/AAC (FFmpeg), audio tracks, subtitles, resume, "Recently watched", folder view
 - Offline download and offline conversion in the apps
+- **Import from Video Station:** playback positions of all users from a Video Station database still present on the NAS
+- **TV media libraries:** subscribe to programmes of ARD, ZDF, arte, 3sat, KiKA, the regional channels and more (via MediathekViewWeb) – episodes appear as series and play straight from the broadcaster
 - Web interface in **English or German** (automatic by browser/system language, or chosen): media library in the browser, metadata without API key (Wikidata, Wikipedia, TVmaze, IMDb datasets; TMDb optional),
   user permissions (folders, age limits, downloads, one connection at a time), active connections with disconnect/temporary block,
   folder view with duplicate finder for DSM administrators, configurable web interface port with a restart button;

@@ -93,7 +93,7 @@ func offlineCreate(c *Ctx) {
 		pr = &library.Probe{}
 	}
 	audioID := firstParam(c, "audio_id", "audio_track", "audio")
-	src := stream.OfflineSource{Path: f.Path, Duration: pr.Duration, Height: pr.Height, VideoCodec: pr.VideoCodec,
+	src := stream.OfflineSource{Path: f.Source(), Duration: pr.Duration, Height: pr.Height, VideoCodec: pr.VideoCodec,
 		VideoProfile: pr.VideoProfile, PixFmt: pr.PixFmt, VideoBitrate: pr.VideoBitrate,
 		AudioCodec: pr.AudioCodec, Origin: "dsvideo"}
 	if n, err := strconv.Atoi(audioID); err == nil && n >= 0 {

@@ -34,6 +34,8 @@ Anmeldung über das DSM-Konto.
 - **Verbindungen:** aktive Geräte sehen, trennen und optional zeitweise sperren
 - **Ordneransicht** (DSM-Administratoren): Dateipfade, Doppelgänger-Suche (mit „Ignorieren“), Löschen (Papierkorb), Sprung in die File Station
 - Titel umbenennen und löschen, Gruppen, eigene Administratoren
+- **Übernahme aus Video Station:** Wiedergabepositionen aller Benutzer aus einer noch vorhandenen Video-Station-Datenbank
+- **TV-Mediatheken:** Sendungen von ARD, ZDF, arte, 3sat, KiKA, den Dritten u.a. abonnieren (über MediathekViewWeb) – die Folgen erscheinen als Serien und laufen direkt aus der Mediathek
 - Oberfläche auf **Deutsch oder Englisch** (automatisch nach Browser/System oder fest gewählt)
 - Port der Weboberfläche einstellbar, **Neustart** per Knopf
 - Auch unter der DSM-Adresse erreichbar (`https://NAS:5001/dsvr/`), damit **von unterwegs über QuickConnect**, DynDNS oder eigene Domain
@@ -100,7 +102,8 @@ das Paket startet nach dem Update wieder von selbst, die Apps verbinden sich wie
 
 | Version | Datum | |
 |---|---|---|
-| **0.6.8** | 24.11.2026 | Weboberfläche von unterwegs (auch QuickConnect), DS video wieder schnell wie in 0.6.6 (4K), Android: Downloads, Menü, externer Player (VLC) |
+| **0.6.9** | 29.11.2026 | TV-Mediatheken (ARD, ZDF, arte u.a. abonnieren, auch Livestreams), Übernahme aus Video Station, Fortsetzen in DS video für Android TV, Wiedergabe bricht nicht mehr ab |
+| 0.6.8 | 24.11.2026 | Weboberfläche von unterwegs (auch QuickConnect), DS video wieder schnell wie in 0.6.6 (4K), Android: Downloads, Menü, externer Player (VLC) |
 | 0.6.7 | 21.11.2026 | App „Jellyfin“: 4K/HEVC auf dem iPhone, Downloads (auch von unterwegs), Android-Anbindung; weniger Last auf der NAS, schnellere Anmeldung |
 | 0.6.6 | 19.11.2026 | Jellyfin-Apps (Schnittstelle und Mediathek für die App „Jellyfin“), Oberfläche Deutsch/Englisch, Port einstellbar mit Neustart |
 | 0.5.42 | 17.11.2026 | Erste Veröffentlichung |
@@ -125,7 +128,7 @@ Details: [docs/compatibility.md](docs/compatibility.md)
 ## Datenschutz und Sicherheit
 
 - Anmeldung ausschließlich über DSM (inkl. 2FA/Sperren); das Paket speichert keine Passwörter, Sitzungen nur als SHA-256-Hash.
-- Keine Telemetrie. Ins Internet gehen nur Metadaten-Abfragen (Wikidata/Wikipedia/TVmaze/IMDb-Datensätze, optional TMDb/OMDb).
+- Keine Telemetrie. Ins Internet gehen nur Metadaten-Abfragen (Wikidata/Wikipedia/TVmaze/IMDb-Datensätze, optional TMDb/OMDb) und – wenn eingeschaltet – die Abfragen der TV-Mediatheken (MediathekViewWeb, Videos und Vorschaubilder von den Servern der Sender).
 - Jellyfin-Schnittstelle standardmäßig aus; Zugriffstokens nur als SHA-256 gespeichert, je Gerät abmeldbar.
 - Mediendateien werden nur gelesen – geändert bzw. gelöscht wird ausschließlich auf ausdrücklichen Befehl eines Administrators.
 - Mehr: [docs/security.md](docs/security.md)

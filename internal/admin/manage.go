@@ -218,6 +218,12 @@ func (h *Handler) deleteItem(w http.ResponseWriter, r *http.Request, sess auth.S
 // Rechten, die er auch in der File Station hätte. Ohne DSM-Sitzung (lokale
 // Anmeldung) bleibt es bei need_write (Oberfläche bietet Schreibrecht an).
 func (h *Handler) removeFiles(w http.ResponseWriter, r *http.Request, sess auth.Session, sid string, files []library.File, title, kind string) {
+	for _, f := range files {
+		if f.IsRemote() {
+			http.Error(w, "Sendungen der Mediathek lassen sich nicht löschen (Abo im Reiter „Mediathek“ entfernen)", http.StatusBadRequest)
+			return
+		}
+	}
 	viaDSM := sid != "" && h.S.Cfg().AuthMode != "local"
 	needWrite := func(f library.File) map[string]any {
 		_, share, _, _ := splitShare(f.Path)

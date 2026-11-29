@@ -35,6 +35,54 @@ type Library struct {
 	IsPublic bool   `json:"is_public"`
 }
 
+// Mediathek: Sendungen der öffentlich-rechtlichen Mediatheken (ARD, ZDF,
+// arte, 3sat, KiKA, Dritte …) über MediathekViewWeb. Abonnierte Sendungen
+// erscheinen als Serien in einer eigenen Bibliothek und laufen direkt aus der
+// Mediathek (nichts wird heruntergeladen).
+type Mediathek struct {
+	Enabled bool   `json:"enabled"`
+	Title   string `json:"title,omitempty"` // Name der Bibliothek (leer = „TV-Mediathek“)
+	// Quality: "hd" (Standard, sonst nächstbeste), "sd" oder "low".
+	Quality string `json:"quality,omitempty"`
+	// KeepVersions: Fassungen mit Audiodeskription/Gebärdensprache nicht ausblenden.
+	KeepVersions bool `json:"keep_versions,omitempty"`
+	// Allow: wer die Mediathek sehen darf (Einträge wie bei Folder.Allow); leer = alle.
+	Allow []string       `json:"allow,omitempty"`
+	Abos  []MediathekAbo `json:"abos,omitempty"`
+}
+
+// MediathekAbo: eine abonnierte Sendung (Thema laut MediathekView).
+type MediathekAbo struct {
+	ID      string `json:"id"`                // stabil, z.B. "a1"
+	Name    string `json:"name,omitempty"`    // Serienname (leer = Thema)
+	Topic   string `json:"topic"`             // Thema, z.B. „Tatort“
+	Channel string `json:"channel,omitempty"` // Sender, z.B. „ARD“ (leer = alle)
+	Title   string `json:"title,omitempty"`   // nur Titel, die dies enthalten
+	// MinMinutes: kürzere Beiträge auslassen (Trailer, Ausschnitte).
+	MinMinutes int `json:"min_minutes,omitempty"`
+	// MaxDays: nur Sendungen der letzten Tage (0 = alles Verfügbare).
+	MaxDays int `json:"max_days,omitempty"`
+}
+
+// ShowName: Name der Serie in der Bibliothek.
+func (a MediathekAbo) ShowName() string {
+	if n := strings.TrimSpace(a.Name); n != "" {
+		return n
+	}
+	return strings.TrimSpace(a.Topic)
+}
+
+// MediathekLibraryID: Bibliotheks-ID der Mediathek (fest, nicht in Libraries).
+const MediathekLibraryID = 9002
+
+// LibTitle: Anzeigename der Mediathek-Bibliothek.
+func (m Mediathek) LibTitle() string {
+	if t := strings.TrimSpace(m.Title); t != "" {
+		return t
+	}
+	return "TV-Mediathek"
+}
+
 // Config is the full server configuration.
 type Config struct {
 	ListenHTTP  string `json:"listen_http"`  // e.g. ":5180"
@@ -72,6 +120,8 @@ type Config struct {
 	// Platz frei wird (0 = 5).
 	SingleSessionIdle int       `json:"single_session_idle,omitempty"`
 	Libraries         []Library `json:"libraries"`
+	// Mediathek: abonnierte Sendungen der öffentlich-rechtlichen Mediatheken.
+	Mediathek Mediathek `json:"mediathek"`
 
 	ScanIntervalMinutes int `json:"scan_interval_minutes"`
 
@@ -212,6 +262,27 @@ func (c Config) Validate() error {
 			return errors.New("Bibliothekstyp ungültig (movie|tvshow|home_video|tv_record): " + l.Type)
 		}
 		libType[l.ID] = l.Type
+	}
+	if _, dup := libType[MediathekLibraryID]; dup {
+		return fmt.Errorf("Bibliotheks-ID %d ist für die Mediathek reserviert", MediathekLibraryID)
+	}
+	abos := map[string]bool{}
+	for _, a := range c.Mediathek.Abos {
+		if strings.TrimSpace(a.ID) == "" || abos[a.ID] {
+			return errors.New("Mediathek: Abo-ID fehlt oder doppelt")
+		}
+		abos[a.ID] = true
+		if strings.TrimSpace(a.Topic) == "" {
+			return errors.New("Mediathek: Abo ohne Thema")
+		}
+		if a.MinMinutes < 0 || a.MaxDays < 0 {
+			return errors.New("Mediathek: Mindestlänge/Zeitraum ungültig")
+		}
+	}
+	switch c.Mediathek.Quality {
+	case "", "hd", "sd", "low":
+	default:
+		return errors.New("Mediathek: Qualität muss hd, sd oder low sein")
 	}
 	for _, f := range c.Folders {
 		if !filepath.IsAbs(f.Path) {

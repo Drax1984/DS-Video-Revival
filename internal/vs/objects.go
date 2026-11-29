@@ -29,6 +29,7 @@ import (
 	"strconv"
 	"strings"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/webapi"
 )
@@ -220,7 +221,13 @@ func additionalFor(c *Ctx, it library.Item, add []string, probe bool) map[string
 		case "parental_control":
 			a["is_parental_controlled"] = false
 		case "poster_mtime":
-			if t, ok := mtimeOf(it.PosterPath()); ok && c.S.Cfg().SendPosterMtime {
+			// Folgen: Szenenbild (TMDb, Mediathek) – getimage liefert es als
+			// Plakat der Folge; ohne poster_mtime lädt die iOS-App kein Bild.
+			p := it.PosterPath()
+			if p == "" && it.Kind == "episode" && library.ValidImage(it.BackdropPath()) {
+				p = it.BackdropPath()
+			}
+			if t, ok := mtimeOf(p); ok && c.S.Cfg().SendPosterMtime {
 				a[k] = t
 			}
 		case "backdrop_mtime":
@@ -243,12 +250,48 @@ func fileObjects(c *Ctx, it library.Item, probe bool) []map[string]any {
 	files := []map[string]any{}
 	for _, f := range c.Lib.Files(it) {
 		if (f.Probe.NeedsProbe(c.S.FFprobe) || f.Probe.NeedsProfiles(c.S.FFprobe)) && probe {
-			f.Probe = library.RunProbe(c.S.FFprobe, f.Path)
+			f.Probe = library.ProbeFile(c.S.FFprobe, f)
 			c.Lib.SetProbe(f.ID, f.Probe)
 		}
-		files = append(files, fileObject(f, false))
+		o := fileObject(f, false)
+		// Fortsetzen: DS video für Android TV fragt nur, wenn die Datei
+		// selbst watched_ratio (0…1) und position (Sekunden) trägt
+		// (PlayControlHelper.askResumeWatchStatus); die Handy-Apps lesen
+		// stattdessen WatchStatus getinfo.
+		ws, _ := c.Lib.Watch(c.Sess.Account, f.ID)
+		o["position"], o["watched_ratio"] = ws.Position, fileRatio(f, ws.Position)
+		files = append(files, o)
 	}
 	return files
+}
+
+// mediathekEpisodes: Folgenliste einer Mediathek-Serie bzw. -Bibliothek?
+func (s *Server) mediathekEpisodes(q library.Query) bool {
+	if q.LibraryID != nil && *q.LibraryID == config.MediathekLibraryID {
+		return true
+	}
+	if q.ShowID != 0 {
+		if sh, ok := s.Lib.Show(q.ShowID); ok {
+			return sh.LibraryID == config.MediathekLibraryID
+		}
+	}
+	return false
+}
+
+// fileRatio: gesehener Anteil einer Datei (0…1).
+func fileRatio(f library.File, pos int) float64 {
+	if pos <= 0 || f.Probe == nil || f.Probe.Duration <= 0 {
+		return 0
+	}
+	return math.Round(math.Min(1, float64(pos)/f.Probe.Duration)*1000) / 1000
+}
+
+// containerType: Dateiendung bzw. Format der Mediathek-Sendung.
+func containerType(f library.File) string {
+	if f.IsRemote() && f.Probe != nil {
+		return f.Probe.Container
+	}
+	return strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Path)), ".")
 }
 
 // fileObject: Dateiobjekt (App-Modell VideoVo.FileVo).
@@ -262,7 +305,7 @@ func fileObject(f library.File, produced bool) map[string]any {
 		"path":                f.Path,
 		"sharepath":           sharePath(f.Path),
 		"filesize":            strconv.FormatInt(f.Size, 10),
-		"container_type":      strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Path)), "."),
+		"container_type":      containerType(f),
 		"duration":            hms(pr.Duration),
 		"resolutionx":         strconv.Itoa(pr.Width),
 		"resolutiony":         strconv.Itoa(pr.Height),
@@ -472,6 +515,9 @@ func episodeList(key string) handlerFunc {
 		}
 		if q.SortBy == "" || q.SortBy == "title" {
 			q.SortBy = ""
+			if c.S.mediathekEpisodes(q) { // Mediathek: neueste Sendung oben
+				q.SortBy, q.Desc = "added", true
+			}
 		}
 		items, total := c.Lib.Items(q)
 		out := make([]map[string]any, 0, len(items))

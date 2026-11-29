@@ -10,11 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 )
 
@@ -66,6 +68,9 @@ func (h *Handler) allViews() []viewInfo {
 	}
 	for _, l := range cfg.Libraries {
 		out = append(out, viewInfo{Typ: l.Type, Lib: l.ID, Name: l.Title})
+	}
+	if cfg.Mediathek.Enabled { // abonnierte Sendungen der Mediatheken (als Serien)
+		out = append(out, viewInfo{Typ: "tvshow", Lib: config.MediathekLibraryID, Name: cfg.Mediathek.LibTitle()})
 	}
 	return out
 }
@@ -814,12 +819,12 @@ func (h *Handler) itemFields(x *req, e entry, d map[string]any, o dtoOpts) {
 		if dur := fileDuration(f, it); dur > 0 {
 			d["RunTimeTicks"] = ticks(dur)
 		}
-		d["Container"] = container(f.Path)
+		d["Container"] = fileContainer(f)
 		if o.has("Path") {
 			// Nur der Dateiname, keine Ordner der NAS. Die App „Jellyfin“ für
 			// Android benennt damit die heruntergeladene Datei und bricht ohne
 			// „Path“ das Herunterladen ab („Missing item path“).
-			d["Path"] = filepath.Base(f.Path)
+			d["Path"] = library.FileName(it, f)
 		}
 		if f.Probe != nil && f.Probe.OK {
 			if f.Probe.Width > 0 {
@@ -860,6 +865,14 @@ func (h *Handler) itemFields(x *req, e entry, d map[string]any, o dtoOpts) {
 	if o.has("Chapters") {
 		d["Chapters"] = []any{}
 	}
+}
+
+// fileContainer: Format einer Datei bzw. Mediathek-Sendung (aus der Adresse).
+func fileContainer(f library.File) string {
+	if f.IsRemote() && f.Probe != nil {
+		return container("x." + f.Probe.Container)
+	}
+	return container(f.Path)
 }
 
 func container(path string) string {
@@ -1360,6 +1373,9 @@ func (h *Handler) showSeasons(x *req, id string) {
 	}
 	es := h.seasonEntries(x, sh)
 	es = h.filter(x, es, nil, nil)
+	if sh.LibraryID == config.MediathekLibraryID { // Mediathek: neueste zuerst
+		slices.Reverse(es)
+	}
 	writeJSON(x.w, h.result(x, es, x.dtoOpts()))
 }
 
@@ -1387,6 +1403,17 @@ func (h *Handler) showEpisodes(x *req, id string) {
 	es := h.episodeEntries(x, sh.ID, season, nil)
 	es = h.filter(x, es, nil, nil)
 	h.sortEntries(x, es, "indexnumber")
+	// Mediathek: nach Sendezeit, neueste oben; die Wiedergabeliste ab einer
+	// Folge (StartItemId) läuft von alt nach neu.
+	if sh.LibraryID == config.MediathekLibraryID && len(x.QList("SortBy")) == 0 {
+		newestFirst := x.Q("StartItemId") == ""
+		sort.SliceStable(es, func(i, j int) bool {
+			if newestFirst {
+				return es[i].it.AddedAt > es[j].it.AddedAt
+			}
+			return es[i].it.AddedAt < es[j].it.AddedAt
+		})
+	}
 	if start := x.Q("StartItemId"); start != "" {
 		for i, e := range es {
 			if normID(e.id()) == normID(start) {
@@ -1422,6 +1449,9 @@ func (h *Handler) nextUp(x *req) {
 		}
 		sorted := append([]library.Item(nil), eps...)
 		sort.SliceStable(sorted, func(i, j int) bool {
+			if sorted[i].LibraryID == config.MediathekLibraryID { // Mediathek: nach Sendezeit
+				return sorted[i].AddedAt < sorted[j].AddedAt
+			}
 			if sorted[i].Season != sorted[j].Season {
 				return sorted[i].Season < sorted[j].Season
 			}

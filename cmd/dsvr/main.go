@@ -11,6 +11,7 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -41,6 +42,7 @@ import (
 	"dsvideorevival/internal/jellyfin"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/listen"
+	"dsvideorevival/internal/mediathek"
 	"dsvideorevival/internal/metadata"
 	"dsvideorevival/internal/probe"
 	"dsvideorevival/internal/stream"
@@ -118,6 +120,7 @@ func cmdServe(args []string) error {
 	}
 	log.SetFlags(log.LstdFlags)
 	log.Printf("DS Video Revival %s startet (Anmeldung: %s, Daten: %s)", version, cfg.AuthMode, cfg.DataDir)
+	_ = os.RemoveAll(filepath.Join(cfg.DataDir, "livetv")) // Senderlogos der Live-TV-Testpakete
 
 	var up *upstream.Client
 	var local *auth.LocalUsers
@@ -167,10 +170,21 @@ func cmdServe(args []string) error {
 	srv.HLS.HWAccel = cfg.HWAccel
 	srv.Offline = stream.NewOfflineManager(srv.HLS, filepath.Join(cfg.DataDir, "offline"))
 	srv.Offline.FFprobe = func() string { return srv.FFprobe }
+	// Mediathek: abonnierte Sendungen (MediathekViewWeb), alle 3 Stunden abgeglichen.
+	srv.Mediathek = mediathek.New(func() config.Config { return *srv.Cfg() }, lib,
+		"DS-Video-Revival/"+version+" (+https://github.com/Drax1984/DS-Video-Revival)")
+	if v := os.Getenv("DSVR_MEDIATHEK_API"); v != "" { // Tests/Labor
+		srv.Mediathek.Client.API = v
+		srv.Mediathek.AllowPrivate = true
+	}
+	srv.Mediathek.ImageDir = filepath.Join(cfg.DataDir, "cache", "mediathek")
+	srv.Mediathek.FFmpeg = func() string { return srv.HLS.FFmpeg }
+	srv.Mediathek.OnChange = func() { srv.Meta.Trigger() }
 	srv.Meta = metadata.NewEngine(lib)
 	srv.Meta.CacheDir = filepath.Join(cfg.DataDir, "cache", "images")
 	srv.Meta.SetClient(metadata.NewClient(cfg.TMDbKey, cfg.OMDbKey, cfg.MetaLanguage, srv.Meta.CacheDir))
 	go srv.Meta.Run()
+	go srv.Mediathek.Run(context.Background()) // nach srv.Meta (OnChange)
 	scanCh := make(chan struct{}, 1)
 	adm := admin.New(srv, *cfgPath, *logPath, scanCh)
 	admin.BridgePort, _ = strconv.Atoi(DSMBridgePort)
@@ -310,8 +324,8 @@ func probeMissing(srv *vs.Server) {
 	n := 0
 	for _, it := range func() []library.Item { items, _ := srv.Lib.Items(library.Query{}); return items }() {
 		for _, f := range srv.Lib.Files(it) {
-			if f.Probe.NeedsProbe(srv.FFprobe) {
-				srv.Lib.SetProbe(f.ID, library.RunProbe(srv.FFprobe, f.Path))
+			if f.Probe.NeedsProbe(srv.FFprobe) && !f.IsRemote() { // Mediathek: erst beim Abspielen
+				srv.Lib.SetProbe(f.ID, library.ProbeFile(srv.FFprobe, f))
 				n++
 			}
 		}

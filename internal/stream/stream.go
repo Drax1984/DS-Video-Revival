@@ -131,6 +131,14 @@ func (mg *Manager) gc() {
 
 // ServeRaw delivers the file with Range support (Direct Play).
 func ServeRaw(w http.ResponseWriter, r *http.Request, path string) {
+	if IsRemoteHLS(path) { // Livestream/HLS-Sendung: Liste des Senders weitergeben
+		ServeRemoteHLS(w, r, path)
+		return
+	}
+	if strings.HasPrefix(path, "https://") || strings.HasPrefix(path, "http://") {
+		ServeRemote(w, r, path, "") // Mediathek-Sendung
+		return
+	}
 	f, err := os.Open(path)
 	if err != nil {
 		http.Error(w, "file not readable", http.StatusNotFound)

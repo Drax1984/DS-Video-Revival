@@ -19,6 +19,7 @@
     <button data-tab="access" data-admin>Benutzerrechte</button>
     <button data-tab="conns" data-admin>Verbindungen</button>
     <button data-tab="jellyfin" data-jf hidden>Jellyfin-Apps</button>
+    <button data-tab="mediathek" data-admin>TV-Mediatheken</button>
     <button data-tab="settings" data-admin>Einstellungen</button>
     <button data-tab="log" data-admin>Protokoll</button>
   </nav>
@@ -33,7 +34,7 @@
     <p class="muted">Mit deinem DSM-Konto anmelden.</p>
     <form id="loginForm">
       <label>Konto <input name="account" autocomplete="username" required></label>
-      <label>Passwort <input name="passwd" type="password" autocomplete="current-password" required></label>
+      <label>Passwort <span class="pwwrap"><input name="passwd" type="password" autocomplete="current-password" required><button type="button" id="pwToggle" class="pwtoggle" aria-pressed="false" aria-label="Passwort anzeigen" title="Passwort anzeigen"><svg class="eye-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></span></label>
       <label id="otpRow">Bestätigungscode (2FA) <input name="otp_code" inputmode="numeric" autocomplete="one-time-code"></label>
       <button type="submit">Anmelden</button>
       <p id="loginErr" class="err" role="alert"></p>
@@ -129,6 +130,10 @@
       Die erste aktive Verbindung hat Vorrang; jede weitere sieht keine Medien, bis dort für die Ruhezeit nichts mehr läuft (keine Wiedergabe, keine Bedienung), abgemeldet oder unter „Verbindungen“ getrennt wird.
       „Niemand“ = keine Einschränkung. Administratoren sind ausgenommen.</p>
     <div class="accrow"><span>Nur eine Verbindung für</span><div id="accSingle"></div></div>
+    <h3>TV-Mediatheken</h3>
+    <p class="muted">Wer die abonnierten Sendungen der TV-Mediatheken (Reiter „TV-Mediatheken“) sieht. „Alle“ = jeder angemeldete Benutzer. Administratoren immer.
+      Gilt für Benutzer oder Gruppen eine Altersgrenze mit „Titel ohne FSK-Angabe sperren“, sehen sie nur Sendungen, deren Serie eine FSK-Angabe hat.</p>
+    <div class="accrow"><span>TV-Mediatheken erlaubt für</span><div id="accMediathek"></div></div>
     <div class="accrow"><label for="accIdle">Ruhezeit – danach wird der Platz frei</label><span class="row"><input type="number" id="accIdle" min="1" max="240" step="1" inputmode="numeric" class="num"> Minuten</span></div>
     <h3>Jugendschutz (FSK)</h3>
     <p class="muted">Benutzer oder Gruppen mit Altersgrenze sehen nur Titel bis zu dieser FSK. Eine Regel für den Benutzer selbst gilt vor den Regeln seiner Gruppen; bei mehreren Gruppen gilt die strengste.
@@ -171,6 +176,27 @@
     <p id="jfDevMsg" class="muted"></p>
   </section>
 
+  <section data-panel="mediathek" class="card" hidden>
+    <div class="row between wrap"><h2>TV-Mediatheken</h2><button type="button" id="mtReload" class="secondary small">Jetzt aktualisieren</button></div>
+    <p class="muted">Sendungen der öffentlich-rechtlichen Mediatheken (ARD, ZDF, arte, 3sat, KiKA, Phoenix, die Dritten, ORF, SRF u.a.) abonnieren.
+      Die Folgen erscheinen als Serien in einer eigenen Bibliothek – in den DS-video-Apps, den Jellyfin-Apps und hier in der Mediathek – und laufen direkt aus der Mediathek, solange sie dort verfügbar sind.
+      Nichts wird heruntergeladen. Die Liste stammt von MediathekViewWeb (Filmliste von MediathekView) und wird alle 3 Stunden abgeglichen.</p>
+    <div id="mtState" class="muted"></div>
+    <form id="mtForm">
+      <label class="check"><input type="checkbox" name="enabled"> TV-Mediatheken einschalten</label>
+      <label>Name der Bibliothek <input name="title" maxlength="40" placeholder="TV-Mediathek"></label>
+      <label>Qualität <select name="quality"><option value="hd">HD (wenn vorhanden)</option><option value="sd">Standard</option><option value="low">Niedrig (spart Datenvolumen)</option></select></label>
+      <label class="check"><input type="checkbox" name="keep_versions"> Fassungen mit Audiodeskription und Gebärdensprache als eigene Folgen zeigen</label>
+      <h3>Abos</h3>
+      <div id="mtAbos"></div>
+      <div class="row wrap" style="margin-top:14px"><button type="submit">Speichern</button><span id="mtMsg" class="muted" role="status"></span></div>
+    </form>
+    <h3>Sendung suchen und abonnieren</h3>
+    <form id="mtSearch" class="row wrap"><input name="q" class="wide" placeholder="z.B. Tatort, Sendung mit der Maus, heute-show" aria-label="Suchbegriff"><button type="submit" class="secondary">Suchen</button></form>
+    <div id="mtHits"></div>
+    <p class="muted">Wer die Sendungen sieht, legst du unter „Benutzerrechte“ fest. Abgelaufene Sendungen verschwinden beim nächsten Abgleich, mit ihnen die Wiedergabeposition.</p>
+  </section>
+
   <section data-panel="settings" class="card" hidden>
     <h2>Einstellungen</h2>
     <form id="setForm">
@@ -205,7 +231,18 @@
       <p class="muted">Startet DS Video Revival neu, z.B. nach einer Portänderung. Laufende Wiedergaben brechen dabei ab.</p>
       <div class="row wrap"><button type="button" id="restartBtn" class="secondary">DS Video Revival neu starten</button><span id="restartMsg" class="muted" role="status"></span></div>
     </form>
-  </section>
+
+    <h3>Übernahme aus Video Station</h3>
+    <p class="muted">Übernimmt die Wiedergabepositionen („Fortsetzen“, „Zuletzt gesehen“) aller Benutzer aus der Datenbank der früheren Video Station – sofern sie auf der NAS noch vorhanden ist (z.B. vor dem Update auf DSM 7.2.2 oder auf einer anderen NAS mit Video Station).
+      Die Zuordnung läuft über den Dateipfad, ersatzweise über Ordner und Dateiname. Neuere Positionen in DS Video Revival bleiben erhalten.</p>
+    <ol class="steps">
+      <li>Datenbank einmal exportieren: DSM → Systemsteuerung → Aufgabenplaner → Erstellen → Geplante Aufgabe → Benutzerdefiniertes Script. Benutzer „root“, Zeitplan beliebig (einmalig), unter „Aufgabeneinstellungen“ dieses Script einfügen. Aufgabe speichern, markieren und „Ausführen“ wählen. Alternativ per SSH nach „sudo -i“ ausführen.</li>
+    </ol>
+    <pre id="vsiScript" class="script"></pre>
+    <div class="row wrap"><button type="button" id="vsiCopy" class="secondary small">Script kopieren</button></div>
+    <ol class="steps" start="2"><li>Exportdatei prüfen – sie muss in einem Medienordner liegen:</li></ol>
+    <div class="row wrap"><input id="vsiPath" class="wide" spellcheck="false" aria-label="Exportdatei"><button type="button" id="vsiCheck">Prüfen</button></div>
+    <div id="vsiReport"></div>  </section>
 
   <section data-panel="log" class="card" hidden>
     <div class="row between"><h2>Protokoll</h2><button id="reloadLog" class="secondary">Aktualisieren</button></div>
@@ -285,7 +322,7 @@
   </div>
 </div>
 
-<script src="hls.light.min.js"></script>
+<script src="hls.min.js"></script>
 <script src="app.js"></script>
 <div id="pathPop" class="pathpop" hidden role="dialog" aria-label="Dateipfad"></div>
 </body>

@@ -40,6 +40,9 @@ type accessView struct {
 	SingleIdle    int                           `json:"single_session_idle"` // Minuten
 	Levels        []int                         `json:"levels"`
 	Source        string                        `json:"source"` // dsm | system
+	// Mediathek: wer die abonnierten Sendungen sieht (leer = alle).
+	MediathekAllow   []string `json:"mediathek_allow"`
+	MediathekEnabled bool     `json:"mediathek_enabled"`
 }
 
 func (h *Handler) access(w http.ResponseWriter, r *http.Request, sid string) {
@@ -77,6 +80,8 @@ func (h *Handler) access(w http.ResponseWriter, r *http.Request, sid string) {
 		v.DownloadAllow = append([]string{}, c.DownloadAllow...)
 		v.SingleSession = append([]string{}, c.SingleSession...)
 		v.SingleIdle = int(h.S.ConnIdle().Minutes())
+		v.MediathekAllow = append([]string{}, c.Mediathek.Allow...)
+		v.MediathekEnabled = c.Mediathek.Enabled
 		writeJSON(w, v)
 	case http.MethodPut:
 		var in struct {
@@ -84,9 +89,10 @@ func (h *Handler) access(w http.ResponseWriter, r *http.Request, sid string) {
 			Restrictions map[string]config.Restriction `json:"restrictions"`
 			Groups       map[string][]string           `json:"groups"`
 			// nil = unverändert (ältere Oberfläche), [] = alle
-			DownloadAllow *[]string `json:"download_allow"`
-			SingleSession *[]string `json:"single_session"` // nil = unverändert, [] = niemand
-			SingleIdle    *int      `json:"single_session_idle"`
+			DownloadAllow  *[]string `json:"download_allow"`
+			SingleSession  *[]string `json:"single_session"` // nil = unverändert, [] = niemand
+			SingleIdle     *int      `json:"single_session_idle"`
+			MediathekAllow *[]string `json:"mediathek_allow"` // nil = unverändert, [] = alle
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&in); err != nil {
 			jsonErr(w, http.StatusBadRequest, err.Error())
@@ -127,6 +133,19 @@ func (h *Handler) access(w http.ResponseWriter, r *http.Request, sid string) {
 				}
 			}
 			c.Folders[i].Allow = al
+		}
+		{
+			src := c.Mediathek.Allow
+			if in.MediathekAllow != nil {
+				src = cleanPrincipals(*in.MediathekAllow)
+			}
+			var ma []string
+			for _, p := range src {
+				if p = strings.ToLower(p); exists(p) && p != "vgroup:"+config.AdminGroup {
+					ma = append(ma, p) // gelöschte Gruppen entfallen
+				}
+			}
+			c.Mediathek.Allow = ma
 		}
 		if in.DownloadAllow != nil {
 			var dl []string

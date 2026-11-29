@@ -28,7 +28,26 @@
   // DSM-Sicherheitstoken (SynoToken) – nur für DSM-Verwaltungsaufrufe wie den Zertifikatsexport.
   function synoToken() { try { return sessionStorage.getItem("dsvr_synotoken") || ""; } catch (e) { return ""; } }
   function saveSynoToken(t) { try { if (t) sessionStorage.setItem("dsvr_synotoken", t); } catch (e) {} }
-  function showLogin(msg) { $("#logout").hidden = true; $("#tabs").hidden = true; $$("[data-panel]").forEach((p) => (p.hidden = true)); $("#login").hidden = false; $("#who").textContent = ""; if (msg) $("#loginErr").textContent = msg; }
+  // Passwort im Anmeldefeld zeigen/verbergen
+  function setPwVisible(on) {
+    const inp = $("#loginForm [name=passwd]"), btn = $("#pwToggle");
+    inp.type = on ? "text" : "password";
+    btn.setAttribute("aria-pressed", on ? "true" : "false");
+    const lbl = on ? t("Passwort verbergen") : t("Passwort anzeigen");
+    btn.setAttribute("aria-label", lbl); btn.title = lbl;
+  }
+  $("#pwToggle").addEventListener("click", () => {
+    const inp = $("#loginForm [name=passwd]");
+    setPwVisible(inp.type === "password");
+    inp.focus(); const n = inp.value.length; try { inp.setSelectionRange(n, n); } catch (_) {}
+  });
+  // Unterleiste der Mediathek bleibt unter der Kopfzeile stehen
+  const topBar = document.querySelector("header.top");
+  const setTopH = () => document.documentElement.style.setProperty("--top-h", topBar.offsetHeight + "px");
+  setTopH();
+  if (window.ResizeObserver) new ResizeObserver(setTopH).observe(topBar); else window.addEventListener("resize", setTopH);
+
+  function showLogin(msg) { setPwVisible(false); $("#logout").hidden = true; $("#tabs").hidden = true; $$("[data-panel]").forEach((p) => (p.hidden = true)); $("#login").hidden = false; $("#who").textContent = ""; if (msg) $("#loginErr").textContent = msg; }
 
   // Anmelden: Knopf während der Anmeldung gesperrt – mehrfaches Klicken (oder
   // Enter) erzeugte sonst mehrere Sitzungen (doppelt unter „Verbindungen“).
@@ -78,7 +97,7 @@
   function showTab(name) {
     $$("#tabs button").forEach((x) => x.classList.toggle("active", x.dataset.tab === name));
     $$("[data-panel]").forEach((p) => (p.hidden = p.dataset.panel !== name));
-    ({ library: loadLibrary, tree: loadTree, status: loadStatus, folders: loadFolders, access: loadAccess, conns: loadConns, jellyfin: loadJellyfin, settings: loadSettings, log: loadLog }[name] || (() => {}))();
+    ({ library: loadLibrary, tree: loadTree, status: loadStatus, folders: loadFolders, access: loadAccess, conns: loadConns, jellyfin: loadJellyfin, mediathek: loadMediathek, settings: loadSettings, log: loadLog }[name] || (() => {}))();
   }
   $$("#tabs button").forEach((b) => b.addEventListener("click", () => showTab(b.dataset.tab)));
 
@@ -594,7 +613,7 @@
   function renderEpisodes(d) {
     const seasons = {};
     (d.episodes || []).forEach((e) => (seasons[e.season] = seasons[e.season] || []).push(e));
-    $("#dEpisodes").innerHTML = Object.keys(seasons).sort((a, b) => a - b).map((s) => `<div class="season"><h4>${esc(t("Staffel {0}", s))}</h4>${seasons[s].map((e) => {
+    $("#dEpisodes").innerHTML = Object.keys(seasons).sort((a, b) => (d.newest_first ? b - a : a - b)).map((s) => `<div class="season"><h4>${esc(t("Staffel {0}", s))}</h4>${seasons[s].map((e) => {
       const f = (e.files || [])[0];
       return `<div class="ep">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy">` : ""}<div class="eb"><div class="et">${e.episode}. ${esc(e.title || t("Folge {0}", e.episode))}</div>${e.summary ? `<p class="es">${esc(e.summary)}</p>` : ""}${f ? `<p class="etech">${esc(fileTech(e.files))}</p>` : ""}${f && f.position > 30 ? `<p>${esc(t("Gesehen bis {0}", fmtTime(f.position)))}</p>` : ""}</div>${f ? `<button data-play="${f.id}" data-start="${f.position > 30 ? f.position : 0}" data-title="${esc(d.title + " – S" + e.season + "E" + e.episode)}">▶</button>` : ""}</div>`;
     }).join("")}</div>`).join("") || `<p class="muted">${esc(t("Keine Folgen."))}</p>`;
@@ -702,10 +721,11 @@
       kpi(t("Metadaten ({0})", md.source === "tmdb" ? "TMDb" : "Wikidata/Wikipedia"), md.running ? t("läuft {0}/{1}", md.done, md.total) : t("{0} gefunden, {1} nicht", md.found, md.not_found)),
       kpi(t("IMDb-Bewertungen"), md.rating_error ? t("Fehler") : t("{0} aktualisiert", md.ratings ?? 0)),
       kpi("FFmpeg", s.ffmpeg ? t("vorhanden") : t("fehlt")),
-      kpi(t("Umwandlung H.264"), !(s.transcode || {}).available ? t("nicht möglich") : (s.transcode.vaapi ? t("Hardware (VAAPI)") : s.transcode.h264) + (s.transcode.aac ? " + AAC" : " " + t("(kein AAC!)"))), kpi(t("Umwandlungen aktiv"), s.hls_jobs), kpi(t("Sitzungen"), s.sessions),
+      kpi(t("Umwandlung H.264"), !(s.transcode || {}).available ? t("nicht möglich") : (s.transcode.vaapi ? t("Hardware (VAAPI)") : s.transcode.h264) + (s.transcode.aac ? " + AAC" : " " + t("(kein AAC!)"))), kpi(t("Umwandlungen aktiv"), s.hls_jobs), kpi(t("Aktive Sitzungen"), s.active_sessions ?? 0),
       kpi(t("Letzter Scan"), lb.last_scan && !lb.last_scan.startsWith("0001") ? new Date(lb.last_scan).toLocaleString(L) : (lb.scanning ? t("läuft…") : t("noch nie"))),
+      ...(s.mediathek ? [kpi(t("TV-Mediatheken"), t("{0} Sendungen", s.mediathek.episodes ?? 0))] : []),
     ].join("");
-    const errs = lb.scan_errors || [];
+    const errs = [...(lb.scan_errors || []), ...((s.mediathek && s.mediathek.errors) || []).map((e) => t("TV-Mediatheken: {0}", e))];
     $("#scanErrors").innerHTML = (md.last_error || md.rating_error ? `<h3>${esc(t("Metadaten"))}</h3><p class="err">${esc([md.last_error, md.rating_error].filter(Boolean).join(" · "))}</p>` : "") + (errs.length ? `<h3>${esc(t("Hinweise beim letzten Scan"))}</h3><ul>` + errs.slice(0, 50).map((e) => `<li>${esc(e)}</li>`).join("") + "</ul>" : "");
   }
   $("#scanBtn").addEventListener("click", async () => { const r = await api("scan", { method: "POST" }); $("#scanBtn").textContent = t(r.message); setTimeout(() => { $("#scanBtn").textContent = t("Bibliothek jetzt einlesen"); loadStatus(); }, 3000); });
@@ -752,7 +772,7 @@
     const known = [...vgroups, ...dsmGroups, ...users];
     acc.download_allow = acc.download_allow || [];
     acc.single_session = acc.single_session || [];
-    const extra = [...acc.folders.flatMap((f) => f.allow), ...Object.keys(acc.restrictions), ...acc.download_allow, ...acc.single_session].filter((k) => !known.includes(k) && k !== "vgroup:" + AG);
+    const extra = [...acc.folders.flatMap((f) => f.allow), ...Object.keys(acc.restrictions), ...acc.download_allow, ...acc.single_session, ...(acc.mediathek_allow = acc.mediathek_allow || [])].filter((k) => !known.includes(k) && k !== "vgroup:" + AG);
     const sections = [{ title: t("Gruppen"), items: vgroups }, { title: t("DSM-Gruppen"), items: dsmGroups }, { title: tc("liste", "Benutzer"), items: [...users, ...extra.filter((k) => k.startsWith("user:"))] }];
 
     // Gruppen: Anlegen, Bearbeiten (Name, Mitglieder) und Löschen werden sofort gespeichert.
@@ -806,6 +826,8 @@
     multiDrop($("#accDownload"), sections, acc.download_allow, t("Alle"), unsaved);
     // Nur eine Verbindung gleichzeitig
     multiDrop($("#accSingle"), sections, acc.single_session, t("Niemand"), unsaved);
+    // TV-Mediatheken (abonnierte Sendungen)
+    multiDrop($("#accMediathek"), sections, acc.mediathek_allow, t("Alle"), unsaved);
     $("#accIdle").value = acc.single_session_idle || 5;
 
     // Jugendschutz
@@ -826,7 +848,7 @@
   function renamePrincipal(from, to) {
     acc.folders.forEach((f) => { const i = f.allow.indexOf(from); if (i >= 0) { if (to) f.allow[i] = to; else f.allow.splice(i, 1); } });
     if (acc.restrictions[from]) { if (to) acc.restrictions[to] = acc.restrictions[from]; delete acc.restrictions[from]; }
-    for (const list of [acc.download_allow || [], acc.single_session || []]) {
+    for (const list of [acc.download_allow || [], acc.single_session || [], acc.mediathek_allow || []]) {
       const d = list.indexOf(from);
       if (d >= 0) { if (to) list[d] = to; else list.splice(d, 1); }
     }
@@ -840,7 +862,7 @@
   async function saveAccess(okMsg, target = "#accGroupMsg") {
     const allow = {}; acc.folders.forEach((f) => { allow[f.path] = f.allow; });
     try {
-      await api("access", { method: "PUT", body: JSON.stringify({ allow, restrictions: acc.restrictions, groups: acc.vgroups, download_allow: acc.download_allow || [], single_session: acc.single_session || [], single_session_idle: Math.round(+$("#accIdle").value) || 5 }) });
+      await api("access", { method: "PUT", body: JSON.stringify({ allow, restrictions: acc.restrictions, groups: acc.vgroups, download_allow: acc.download_allow || [], single_session: acc.single_session || [], mediathek_allow: acc.mediathek_allow || [], single_session_idle: Math.round(+$("#accIdle").value) || 5 }) });
       await loadAccess();
       $("#accMsg").textContent = t("Gespeichert."); $("#accGroupMsg").textContent = ""; $("#accAdminMsg").textContent = ""; $(target).textContent = okMsg || "";
     } catch (e) {
@@ -849,6 +871,135 @@
     }
   }
   $("#accSave").addEventListener("click", () => saveAccess(""));
+
+  // ---------- Übernahme aus Video Station ----------
+  async function loadVSImport() {
+    let r;
+    try { r = await api("vsimport"); } catch (e) { return; }
+    $("#vsiScript").textContent = r.script || "";
+    if (!$("#vsiPath").value) $("#vsiPath").value = (r.found && r.found[0]) || r.default_path || "";
+  }
+  $("#vsiCopy").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("#vsiScript").textContent); $("#vsiCopy").textContent = t("Kopiert"); }
+    catch (e) { const sel = window.getSelection(), rg = document.createRange(); rg.selectNodeContents($("#vsiScript")); sel.removeAllRanges(); sel.addRange(rg); }
+    setTimeout(() => { $("#vsiCopy").textContent = t("Script kopieren"); }, 2000);
+  });
+  async function vsiRun(action) {
+    const body = { action, path: $("#vsiPath").value.trim(), from: ($("#vsiFrom") || {}).value || "", to: ($("#vsiTo") || {}).value || "", overwrite: !!($("#vsiOver") || {}).checked };
+    $("#vsiReport").innerHTML = `<p class="muted">${esc(action === "apply" ? t("Übernehme …") : t("Prüfe …"))}</p>`;
+    let r;
+    try { r = await api("vsimport", { method: "POST", body: JSON.stringify(body) }); }
+    catch (e) { $("#vsiReport").innerHTML = `<p class="err">${esc(t("Fehler: {0}", t(e.message)))}</p>`; return; }
+    const rep = r.report || {};
+    if (!r.ok) { $("#vsiReport").innerHTML = `<p class="err">${esc(r.error)}</p>`; return; }
+    const users = (rep.users || []).map((u) => `<li>${esc(t("{0}: {1} Positionen, {2} zugeordnet", u.account, u.entries, u.matched))}</li>`).join("");
+    const parts = [`<p>${esc(t("{0} Positionen in Video Station, {1} davon Dateien hier zugeordnet ({2} über Ordner und Dateiname).", rep.entries, rep.matched, rep.by_suffix))}</p>`,
+      users ? `<ul>${users}</ul>` : "",
+      rep.unknown_uids && rep.unknown_uids.length ? `<p class="muted">${esc(t("Ohne Benutzer (z.B. gelöscht oder Domänenkonto): UID {0}", rep.unknown_uids.join(", ")))}</p>` : "",
+      `<p class="muted">${esc(t("Positionsspalte „{0}“ in {1}", rep.pos_column, rep.unit === "ms" ? t("Millisekunden") : t("Sekunden")))}</p>`,
+      rep.unmatched && rep.unmatched.length ? `<p class="muted">${esc(t("Nicht gefunden, z.B.:"))}</p><ul class="paths">${rep.unmatched.map((p) => `<li><code>${esc(p)}</code></li>`).join("")}</ul>
+        <p class="muted">${esc(t("Liegen die Filme jetzt woanders, den Pfadanfang ersetzen:"))}</p>
+        <div class="row wrap"><input id="vsiFrom" spellcheck="false" placeholder="/volume1/video" value="${esc(body.from)}" aria-label="${esc(t("Pfad in Video Station"))}"> → <input id="vsiTo" spellcheck="false" placeholder="/volume2/video" value="${esc(body.to)}" aria-label="${esc(t("Pfad heute"))}"><button type="button" id="vsiRecheck" class="secondary">${esc(t("Erneut prüfen"))}</button></div>` : ""];
+    if (rep.done) parts.push(`<p class="ok">${esc(t("Übernommen: {0} Positionen, {1} neuere hier behalten.", rep.applied, rep.kept))}</p>`);
+    else if (rep.matched > 0) parts.push(`<label class="check"><input type="checkbox" id="vsiOver"${body.overwrite ? " checked" : ""}> ${esc(t("Auch neuere Positionen in DS Video Revival überschreiben"))}</label><div class="row wrap"><button type="button" id="vsiApply">${esc(t("{0} Positionen übernehmen", rep.matched))}</button></div>`);
+    $("#vsiReport").innerHTML = parts.join("");
+    if ($("#vsiApply")) $("#vsiApply").addEventListener("click", () => vsiRun("apply"));
+    if ($("#vsiRecheck")) $("#vsiRecheck").addEventListener("click", () => vsiRun("analyze"));
+  }
+  $("#vsiCheck").addEventListener("click", () => vsiRun("analyze"));
+
+  // ---------- TV-Mediatheken (MediathekViewWeb) ----------
+  let mt = null;
+  const mtDate = (ts) => (ts ? new Date(ts * 1000).toLocaleDateString(L, { day: "2-digit", month: "2-digit", year: "numeric" }) : "");
+  async function loadMediathek() {
+    try { mt = await api("mediathek"); } catch (e) { $("#mtState").textContent = t("Fehler: {0}", t(e.message)); return; }
+    const f = $("#mtForm");
+    f.enabled.checked = mt.enabled; f.title.value = mt.title || ""; f.quality.value = mt.quality || "hd"; f.keep_versions.checked = mt.keep_versions;
+    renderMtState(); renderAbos();
+  }
+  function renderMtState() {
+    const st = mt.status || {};
+    const parts = [];
+    if (!mt.ffmpeg) parts.push(`<p class="err">${esc(t("FFmpeg fehlt – ohne FFmpeg spielen die DS-video-Apps die Sendungen nicht ab (Paket „ffmpeg7“)."))}</p>`);
+    if (mt.enabled) {
+      const when = st.updated && !String(st.updated).startsWith("0001") ? new Date(st.updated).toLocaleString(L) : t("noch nie");
+      parts.push(`<p>${esc(st.running ? t("Abgleich läuft …") : t("{0} Sendungen in {1} Abos · Stand {2}", st.episodes ?? 0, mt.abos.length, when))}</p>`);
+      (st.errors || []).forEach((e) => parts.push(`<p class="err">${esc(e)}</p>`));
+    }
+    $("#mtState").innerHTML = parts.join("");
+  }
+  function aboFromDom(i) {
+    const el = $(`.mtabo[data-i="${i}"]`), a = mt.abos[i];
+    if (!el) return a;
+    el.querySelectorAll("[data-f]").forEach((x) => { const k = x.dataset.f; a[k] = x.type === "number" ? (+x.value || 0) : x.value.trim(); });
+    return a;
+  }
+  function renderAbos() {
+    const st = (mt.status && mt.status.abos) || {};
+    $("#mtAbos").innerHTML = mt.abos.map((a, i) => {
+      const s = st[a.id] || {};
+      const info = s.error ? `<span class="err">${esc(s.error)}</span>` : (a.id ? esc(t("{0} Sendungen", s.count ?? 0)) : esc(t("neu – nach dem Speichern")));
+      return `<div class="mtabo" data-i="${i}">
+      <div class="row wrap"><strong>${esc(a.topic)}</strong><span class="muted">${esc(a.channel || t("alle Sender"))}</span><span class="muted">${info}</span></div>
+      <div class="row wrap">
+        <label>${esc(t("Name der Serie"))} <input data-f="name" value="${esc(a.name || "")}" maxlength="80" placeholder="${esc(a.topic)}"></label>
+        <label>${esc(t("Titel enthält"))} <input data-f="title" value="${esc(a.title || "")}" maxlength="80" placeholder="${esc(t("leer = alle"))}"></label>
+        <label>${esc(t("Mindestlänge (Min.)"))} <input data-f="min_minutes" type="number" min="0" max="600" class="num" value="${a.min_minutes || ""}" placeholder="0"></label>
+        <label>${esc(t("Nur letzte Tage"))} <input data-f="max_days" type="number" min="0" max="3650" class="num" value="${a.max_days || ""}" placeholder="${esc(t("alle"))}"></label>
+        <button type="button" class="secondary small" data-del>${esc(t("Entfernen"))}</button>
+      </div></div>`;
+    }).join("") || `<p class="muted">${esc(t("Noch keine Abos – unten nach einer Sendung suchen und „Abonnieren“ wählen."))}</p>`;
+    $$("#mtAbos .mtabo").forEach((el) => {
+      const i = +el.dataset.i;
+      el.querySelectorAll("[data-f]").forEach((x) => x.addEventListener("input", () => { $("#mtMsg").textContent = t("Noch nicht gespeichert."); }));
+      el.querySelector("[data-del]").addEventListener("click", () => {
+        const a = aboFromDom(i);
+        if (!window.confirm(t("Abo „{0}“ entfernen? Seine Folgen verschwinden nach dem Speichern.", a.name || a.topic))) return;
+        mt.abos.splice(i, 1); renderAbos(); $("#mtMsg").textContent = t("Noch nicht gespeichert.");
+      });
+    });
+  }
+  async function saveMediathek(msg) {
+    const f = $("#mtForm");
+    mt.abos.forEach((_, i) => aboFromDom(i));
+    const abos = mt.abos.map((a) => ({ id: a.id || "", name: a.name || "", topic: a.topic, channel: a.channel || "", title: a.title || "", min_minutes: a.min_minutes || 0, max_days: a.max_days || 0 }));
+    try {
+      await api("mediathek", { method: "POST", body: JSON.stringify({ enabled: f.enabled.checked, title: f.title.value.trim(), quality: f.quality.value, keep_versions: f.keep_versions.checked, abos }) });
+      $("#mtMsg").textContent = msg || t("Gespeichert – Abgleich läuft …");
+      setTimeout(async () => { await loadMediathek(); try { me = await api("me"); buildKindTabs(); } catch (e) { /* bleibt */ } $("#mtMsg").textContent = t("Gespeichert."); }, 6000);
+    } catch (e) { $("#mtMsg").textContent = t("Fehler: {0}", t(e.message)); }
+  }
+  $("#mtForm").addEventListener("submit", (ev) => { ev.preventDefault(); saveMediathek(); });
+  $("#mtSearch").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const q = ev.currentTarget.q.value.trim();
+    if (!q) return;
+    $("#mtHits").innerHTML = `<p class="muted">${esc(t("Suche …"))}</p>`;
+    let r;
+    try { r = await api("mediathek/search?q=" + encodeURIComponent(q)); } catch (e) { $("#mtHits").innerHTML = `<p class="err">${esc(t("Fehler: {0}", t(e.message)))}</p>`; return; }
+    const hits = r.hits || [];
+    if (!hits.length) { $("#mtHits").innerHTML = `<p class="muted">${esc(t("Nichts gefunden."))}</p>`; return; }
+    const has = (h) => mt.abos.some((a) => a.topic.toLowerCase() === h.topic.toLowerCase() && (a.channel || "").toLowerCase() === h.channel.toLowerCase());
+    $("#mtHits").innerHTML = `<table class="mthits"><thead><tr><th>${esc(t("Sender"))}</th><th>${esc(t("Sendung"))}</th><th>${esc(t("Folgen"))}</th><th>${esc(t("Neueste"))}</th><th></th></tr></thead><tbody>` +
+      hits.map((h, i) => `<tr><td>${esc(h.channel)}</td><td>${esc(h.topic)}</td><td>${h.count}${h.count >= 300 ? "+" : ""}</td><td>${esc(mtDate(h.newest))}<div class="muted small">${esc(h.example || "")}</div></td>
+        <td>${has(h) ? `<span class="muted">${esc(t("abonniert"))}</span>` : `<button type="button" class="small" data-sub="${i}">${esc(t("Abonnieren"))}</button>`}</td></tr>`).join("") + `</tbody></table>
+      <p class="muted">${esc(t("Gezählt sind die Treffer der Suche (höchstens 300); das Abo lädt alle verfügbaren Folgen."))}</p>`;
+    $$("#mtHits [data-sub]").forEach((b) => b.addEventListener("click", () => {
+      const h = hits[+b.dataset.sub];
+      mt.abos.forEach((_, i) => aboFromDom(i));
+      mt.abos.push({ id: "", name: "", topic: h.topic, channel: h.channel, title: "", min_minutes: 0, max_days: 0 });
+      const f = $("#mtForm");
+      if (!f.enabled.checked) f.enabled.checked = true;
+      renderAbos();
+      b.replaceWith(Object.assign(document.createElement("span"), { className: "muted", textContent: t("abonniert") }));
+      saveMediathek(t("„{0}“ abonniert – Abgleich läuft …", h.topic));
+    }));
+  });
+  $("#mtReload").addEventListener("click", async () => {
+    try { await api("mediathek/refresh", { method: "POST" }); } catch (e) { /* Anzeige folgt */ }
+    $("#mtState").textContent = t("Abgleich läuft …");
+    setTimeout(loadMediathek, 6000);
+  });
 
   // ---------- Verbindungen ----------
   const connState = { play: t("spielt ab"), active: t("aktiv"), idle: t("ruhend"), blocked: t("gesperrt (2. Verbindung)"), banned: t("gesperrt") };
@@ -996,6 +1147,7 @@
   });
 
   async function loadSettings() {
+    loadVSImport();
     const s = await api("settings");
     const f = $("#setForm");
     for (const [k, v] of Object.entries(s)) { const el = f.elements[k]; if (!el) continue; if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; }

@@ -572,6 +572,7 @@ func (m *OfflineManager) args(t *OfflineTask, out string, hw bool) ([]string, st
 	if hw && !cv {
 		args = append(args, "-vaapi_device", "/dev/dri/renderD128")
 	}
+	args = append(args, InputOpts(s.Path)...)
 	args = append(args, "-i", s.Path, "-map", "0:v:0", "-map", fmt.Sprintf("0:a:%d?", s.AudioIndex), "-sn", "-dn")
 	var mode []string
 	rate := strconv.FormatInt(l.rate, 10)

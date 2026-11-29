@@ -19,6 +19,23 @@ rm -rf build/bin && VERSION="$VERSION" scripts/build.sh
 command -v jq >/dev/null || { echo "jq fehlt"; exit 1; }
 tar --version 2>/dev/null | grep -q "GNU tar" || { echo "GNU tar fehlt"; exit 1; }
 
+# infoArch <arch…>: Eintrag „arch“ der INFO-Datei. DSM und Paketquellen wählen
+# danach das passende Paket aus – „noarch“ hielten Paketquellen für dasselbe
+# Paket und lieferten allen Modellen eines davon (Forum: „Binary für x86_64
+# fehlt im Paket“). Werte wie bei den Paketen von 007revad (DSM 7):
+#   x86_64 → x86_64, aarch64 → armv8, armv7 → die DSM-7-Plattformen mit ARMv7,
+#   i686 → evansport. Gesamtpaket (mehrere Architekturen) und armv5: noarch.
+infoArch() {
+  if [ $# -ne 1 ]; then echo noarch; return; fi
+  case "$1" in
+    x86_64)  echo "x86_64" ;;
+    aarch64) echo "armv8" ;;
+    armv7)   echo "alpine alpine4k armada370 armada375 armada38x armadaxp monaco comcerto2k" ;;
+    i686)    echo "evansport" ;;
+    *)       echo "noarch" ;;
+  esac
+}
+
 # build_spk <ausgabe> <arch…>: ein Paket mit den Binaries der genannten Architekturen.
 build_spk() {
   local out="$1"; shift
@@ -50,7 +67,9 @@ build_spk() {
 
   TAR=(tar --owner=0 --group=0 --numeric-owner --no-xattrs --sort=name --mtime="@${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct 2>/dev/null || date +%s)}")
   "${TAR[@]}" -czf "$STAGE/package.tgz" -C "$STAGE/payload" .
-  sed -e "s/@VERSION@/$PKGVER/" -e "s/@PORT@/$PORT/" "$SRC/INFO.in" > "$STAGE/INFO"
+  local infoarch; infoarch=$(infoArch "$@")
+  sed -e "s/@VERSION@/$PKGVER/" -e "s/@PORT@/$PORT/" -e "s/@ARCH@/$infoarch/" "$SRC/INFO.in" > "$STAGE/INFO"
+  grep -qx "arch=\"$infoarch\"" "$STAGE/INFO" || { echo "INFO: arch fehlt"; exit 1; }
   echo "checksum=\"$(md5sum "$STAGE/package.tgz" | cut -d' ' -f1)\"" >> "$STAGE/INFO"
   echo "extractsize=\"$(( $(du -sk "$STAGE/payload" | cut -f1) ))\"" >> "$STAGE/INFO"
 

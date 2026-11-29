@@ -2,6 +2,70 @@
 
 Installationspakete: [Releases](../../releases). Welches Paket für welche NAS: [README](README.md#welches-paket-für-welche-synology).
 
+## 0.6.9 – 29.11.2026
+
+- **TV-Mediatheken:** Neuer Reiter **TV-Mediatheken** in der Weboberfläche (Administratoren). Sendungen der
+  öffentlich-rechtlichen Mediatheken (ARD, ZDF, arte, 3sat, KiKA, Phoenix, die Dritten, ORF, SRF u.a.) über
+  MediathekViewWeb suchen und abonnieren. Die Folgen erscheinen als Serien in einer eigenen Bibliothek
+  „TV-Mediathek“ (Name einstellbar) in den DS-video-Apps, den Jellyfin-Apps und der Mediathek der
+  Weboberfläche und laufen direkt von den Servern der Sender – nichts wird heruntergeladen.
+  - Abgleich alle 3 Stunden, nach dem Speichern und auf Knopfdruck; neue Folgen kommen automatisch hinzu,
+    abgelaufene Sendungen verschwinden.
+  - Je Abo: Name der Serie, „Titel enthält“, Mindestlänge, „Nur letzte Tage“. Qualität HD/Standard/Niedrig.
+  - Staffel/Folge aus dem Titel („S12/E08“), sonst Staffel = Jahr. Fassungen mit Audiodeskription/Gebärdensprache
+    ausgeblendet (abschaltbar), Doppelte (mehrere Sender, Wiederholung) nur einmal.
+  - Wer sie sieht: **Benutzerrechte → TV-Mediatheken**. Die DS-video-Apps bekommen HLS (Bild unverändert),
+    Jellyfin-Apps und Browser die MP4-Datei direkt (über DS Video Revival, mit Spulen); Download möglich.
+  - Neueste Sendung zuerst: Folgen ohne Nummer im Titel werden je Staffel (Jahr) rückwärts gezählt – die
+    neueste ist Folge 1 und rückt bei jeder neuen Sendung nach. Die DS-video-Apps sortieren selbst nach
+    Folgennummer, nur so steht dort die neueste oben. Jellyfin-Apps und Weboberfläche ordnen nach Sendezeit
+    (neueste oben, Staffeln ebenso); Weiterspielen läuft von alt nach neu. Folgen mit Nummer im Titel
+    („S12/E08“) behalten ihre Nummer und stehen in DS video aufsteigend.
+  - Bilder: Folgen bekommen das Vorschaubild ihrer Sendungsseite beim Sender (ARD-, ZDF-Mediathek u.a.), einmal
+    geholt und mit FFmpeg verkleinert – auch in DS video. Plakat und Beschreibung der Serie sucht die
+    Metadaten-Suche gleich nach dem Abgleich. Findet sie kein Plakat (z.B. bei neuen Doku-Reihen), bekommt die
+    Serie das Bild des Senders: beim ZDF das der Serienseite, sonst das Vorschaubild der neuesten Folge – als
+    Plakat im Hochformat, das breite Bild ganz sichtbar vor unscharfem Hintergrund. Ein Plakat aus den
+    Metadaten hat Vorrang.
+  - „Zuordnen“ und „Neu laden“ ändern bei Mediathek-Serien nur die Serie; Titel und Texte der Folgen bleiben die
+    der Mediathek.
+- **Livestreams der Mediatheken:** Livestreams (und Sendungen, die die Mediathek als HLS-Liste anbietet, z.B.
+  Arte, ORF, SRF) laufen ohne FFmpeg: DS video, die Jellyfin-Apps und die Weboberfläche bekommen die Liste des
+  Senders und spielen sie selbst – mit allen Qualitätsstufen, Untertiteln und Tonspuren des Senders. Jellyfin
+  meldet Livestreams als endlos. Herunterladen und Fortsetzen gibt es bei Livestreams nicht.
+  - Die Sicherheitsrichtlinie (Content-Security-Policy) der Weboberfläche und der Mediathek der Jellyfin-App
+    erlaubt dafür Medien- und Datenabrufe von den Netzen der Sender (u.a. Akamai, ARD-CDN, ZDF, Arte, ORF, SRF)
+    und den Rechnern der abonnierten Livestreams.
+  - Die Weboberfläche nutzt dafür die vollständige Fassung von hls.js (1.5.20, unverändert aus dem npm-Paket),
+    die auch eigene Tonspuren abspielt.
+- **Weboberfläche:**
+  - Status: „Sitzungen“ heißt jetzt „Aktive Sitzungen“ und zählt nur Verbindungen, die gerade genutzt werden (wie
+    unter „Verbindungen“ aktiv bzw. Wiedergabe) – bisher alle gespeicherten Anmeldungen der letzten 7 Tage.
+    „Serien / Folgen“ zählt die Serien der TV-Mediatheken nicht mit (die stehen bei „TV-Mediatheken“).
+  - Anmeldung: Augen-Knopf im Passwortfeld zeigt bzw. verbirgt das eingegebene Passwort.
+  - Mediathek: Die Leiste mit Filme/Serien/…, Suche und Sortierung ist grau abgesetzt und bleibt beim Scrollen unter
+    der Kopfzeile stehen (ab 700 Pixel Fensterbreite; auf dem Handy scrollt sie mit, damit Platz für die Titel bleibt).
+    Auf dem Handy im Hochformat brechen die Knöpfe in eine zweite Zeile um, statt abgeschnitten zu werden.
+- **Wiedergabe bricht nicht mehr nach einigen Minuten ab:**
+  - Ruft ein Player eine Weile nichts ab (Pause, oder er spielt aus einem großen Puffer), wurde die Umwandlung nach
+    90 Sekunden samt Liste entfernt – danach brach die Wiedergabe ab. Jetzt ruht sie nur (FFmpeg beendet, Segmente
+    gelöscht) und geht beim nächsten Abruf an der Stelle weiter; entfernt wird sie erst nach 6 Stunden.
+  - TV-Mediatheken: Kappt der Server eines Senders die Verbindung, verbindet FFmpeg an derselben Stelle neu. Die
+    Direktwiedergabe (Jellyfin, Browser, Download) setzt nach einem Abbruch mit einer Bereichsanfrage fort, ohne
+    dass der Player etwas merkt.
+- **Folgenbilder in DS video (iOS):** Folgen melden ihr Szenenbild (TMDb bzw. Mediathek) jetzt mit `poster_mtime`;
+  ohne diese Angabe lädt die iOS-App kein Bild.
+- **Fortsetzen in DS video für Android TV:** Die App fragt jetzt „Fortsetzen?“ und springt an die gespeicherte
+  Stelle. Sie liest Position und gesehenen Anteil an der Datei selbst, nicht über die Abfrage der Handy-Apps;
+  beides fehlte bisher in den Dateiangaben.
+- **Übernahme aus Video Station:** Einstellungen → „Übernahme aus Video Station“ übernimmt die Wiedergabepositionen
+  („Fortsetzen“, „Zuletzt gesehen“) aller Benutzer aus der Datenbank der früheren Video Station, sofern sie auf der
+  NAS noch vorhanden ist. Ein angezeigtes Script exportiert die Datenbank einmalig über den Aufgabenplaner in eine
+  Datei im Medienordner; DS Video Revival liest nur diese Datei und ändert an DSM nichts. „Prüfen“ zeigt vorab,
+  wie viele Positionen zugeordnet werden (über den Dateipfad, ersatzweise über Ordner und Dateiname, bei
+  verschobenen Ordnern mit Pfad-Ersetzung). Neuere Positionen in DS Video Revival bleiben erhalten, außer
+  „Auch neuere Positionen … überschreiben“ ist gewählt. Sammlungen, Favoriten und eigene Metadaten werden nicht übernommen.
+
 ## 0.6.8 – 24.11.2026
 
 - **Weboberfläche von unterwegs, auch über QuickConnect:** Sie ist jetzt zusätzlich unter der DSM-Adresse mit

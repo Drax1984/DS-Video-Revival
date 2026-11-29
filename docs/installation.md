@@ -247,3 +247,29 @@ alle Inhalte (Freigaben und Altersgrenzen gelten für sie nicht).
 ## Jellyfin-Apps (ab 0.6.6)
 
 Infuse, Swiftfin, Jellyfin für Android TV, Findroid und Streamyfin können die Mediathek über die eingebaute Jellyfin-Schnittstelle nutzen – mit denselben Rechten und Wiedergabepositionen. Einschalten unter Einstellungen → Jellyfin-Schnittstelle; Adressen, Quick Connect und angemeldete Geräte stehen danach im Reiter **Jellyfin-Apps**. Ausführlich: [jellyfin.md](jellyfin.md).
+
+## TV-Mediatheken (ab 0.6.9)
+
+Sendungen der öffentlich-rechtlichen Mediatheken (ARD, ZDF, arte, 3sat, KiKA, Phoenix, die Dritten, ORF, SRF u.a.) lassen sich abonnieren. Die Folgen erscheinen als Serien in einer eigenen Bibliothek „TV-Mediathek“ – in den DS-video-Apps, den Jellyfin-Apps und in der Mediathek der Weboberfläche – und laufen direkt von den Servern der Sender. Heruntergeladen wird nichts.
+
+1. Weboberfläche → Reiter **TV-Mediatheken** → „TV-Mediatheken einschalten“.
+2. Unter „Sendung suchen und abonnieren“ einen Begriff eingeben (z.B. „Tatort“). Die Treffer stehen je Sender und Sendung mit Anzahl und neuester Folge da. „Abonnieren“ speichert das Abo sofort und lädt die Folgen.
+3. Je Abo einstellbar: Name der Serie, „Titel enthält“ (nur passende Folgen), Mindestlänge in Minuten (blendet Trailer und Ausschnitte aus), „Nur letzte Tage“.
+4. Wer die Sendungen sieht: Reiter **Benutzerrechte** → „TV-Mediatheken erlaubt für“ („Alle“ = jeder angemeldete Benutzer, Administratoren immer).
+
+Hinweise:
+- Die Liste kommt von [MediathekViewWeb](https://mediathekviewweb.de/) (Filmliste von MediathekView) und wird alle 3 Stunden abgeglichen; „Jetzt aktualisieren“ gleicht sofort ab.
+- Staffel und Folge stehen im Titel mancher Sendungen (z.B. „S12/E08“) und werden übernommen. Sonst ist die Staffel das Jahr der Sendung, und die Folgen werden rückwärts gezählt: die neueste Sendung ist Folge 1 (so steht sie auch in den DS-video-Apps oben, die selbst nach Folgennummer sortieren); mit jeder neuen Sendung rücken die übrigen eine Nummer weiter.
+- Jellyfin-Apps und Weboberfläche zeigen die neueste Sendung oben (nach Sendezeit, auch bei Nummern aus dem Titel).
+- Livestreams (Thema „Livestream“ abonnieren) und Sendungen, die als HLS-Liste vorliegen, spielt der Player direkt vom Sender – ohne FFmpeg. Sie lassen sich nicht herunterladen.
+- Fassungen mit Audiodeskription und Gebärdensprache werden ausgeblendet (abschaltbar). Dieselbe Folge auf mehreren Sendern bzw. als Wiederholung innerhalb von zwei Tagen erscheint nur einmal (bevorzugt in HD).
+- Abgelaufene Sendungen verschwinden beim nächsten Abgleich, mit ihnen die Wiedergabeposition.
+- Qualität: HD (Standard, sonst die nächstbeste), Standard oder Niedrig. Die DS-video-Apps bekommen die Sendung als HLS (Bild unverändert, dafür ist FFmpeg nötig), Jellyfin-Apps und Browser spielen die MP4-Datei meist direkt ab; sie läuft über DS Video Revival, damit Spulen und Rechte funktionieren.
+- Serien bekommen Plakat und Beschreibung über die normale Metadaten-Suche (Serienname), gleich nach dem Abgleich. Passt der Treffer nicht: Serie in der Mediathek der Weboberfläche öffnen → „Zuordnen“. Die Folgen behalten Titel und Beschreibung aus der Mediathek.
+- Findet die Suche kein Plakat (häufig bei neuen Doku-Reihen), nimmt DS Video Revival das Bild des Senders: beim ZDF das der Serienseite, sonst das Vorschaubild der neuesten Folge. Es wird als Plakat im Hochformat abgelegt (mit FFmpeg; das breite Bild bleibt ganz sichtbar).
+- Folgen bekommen das Vorschaubild, das die Sendungsseite des Senders angibt (z.B. ARD- und ZDF-Mediathek). Es wird einmal geholt (im Hintergrund, nach und nach) und mit FFmpeg auf 960 Pixel Breite verkleinert. Seiten ohne Bild werden nach zwei Tagen erneut gefragt. Bilder abgelaufener Sendungen werden gelöscht.
+- Löschen geht nicht über die Mediathek, sondern durch Entfernen des Abos.
+
+## Übernahme aus Video Station (ab 0.6.9)
+
+Siehe [migration.md](migration.md).

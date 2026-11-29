@@ -479,6 +479,19 @@ type ConnView struct {
 }
 
 // List: Verbindungen der letzten connListFor, neueste Aktivität zuerst.
+// ActiveCount: Verbindungen, die gerade genutzt werden (wie unter
+// „Verbindungen“ als aktiv bzw. Wiedergabe angezeigt; ruhende, gesperrte und
+// abgemeldete zählen nicht).
+func (r *Conns) ActiveCount() int {
+	n := 0
+	for _, v := range r.List() {
+		if v.State == "active" || v.State == "play" {
+			n++
+		}
+	}
+	return n
+}
+
 func (r *Conns) List() []ConnView {
 	r.mu.Lock()
 	defer r.mu.Unlock()

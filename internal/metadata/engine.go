@@ -265,6 +265,9 @@ func (e *Engine) Assign(ctx context.Context, kind string, id int, ref string) (*
 		e.Lib.SetShowMeta(id, m)
 		items, _ := e.Lib.Items(library.Query{Kind: "episode", ShowID: id})
 		for _, it := range items {
+			if fs := e.Lib.Files(it); len(fs) > 0 && fs[0].IsRemote() {
+				continue // Mediathek: Folgen behalten ihre Angaben
+			}
 			e.Lib.SetItemMeta(it.ID, nil)
 		}
 		e.Trigger()

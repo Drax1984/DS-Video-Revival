@@ -30,6 +30,14 @@ genannten Quellen belegt ist. Jede Implementierung trägt einen Status
   `Subtitle list` → Array `{id,title,lang,format,embedded,need_preview}`;
   `File get_playback_setting` → `{audio_track, subtitle_id}`;
   `WatchStatus getinfo` → `watch_status{position (Text), last_update}`.
+- DS video für Android TV 1.1.8 (`PlayControlHelper.askResumeWatchStatus`): fragt nur nach dem Fortsetzen, wenn
+  die Datei selbst `watched_ratio` (0…1, float) trägt, und springt an `position` (Sekunden, int) der Datei –
+  beides wird seit 0.6.9 in jedem Dateiobjekt gesendet. Die Handy-App 3.4.7 fragt per `WatchStatus getinfo`
+  und gibt die Stelle nur an MX Player weiter (`Common.isNeedResumeWatchStatus`); ohne MX Player startet sie am Anfang.
+  Andere Player (z.B. VLC) startet sie mit requestCode 1 und speichert danach keine Position (`onActivityResult`).
+- Handy-App 3.4.7, Folgen einer Serie (`TVShowExpandableGridAdapter.setItems`): gruppiert nach Staffel und sortiert
+  selbst aufsteigend nach Folgennummer – die Reihenfolge der Serverantwort zählt dort nicht. Die iOS-App
+  verhält sich im Feldtest genauso. Die iOS-App lädt Folgenbilder nur mit `poster_mtime`.
 
 ## Bewusste Hypothesen (offen, durch Feldtest zu klären)
 

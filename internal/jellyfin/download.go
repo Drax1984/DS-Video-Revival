@@ -99,14 +99,14 @@ func (h *Handler) offline(x *req, itemID string) {
 		return
 	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" {
-		f.Probe = library.RunProbe(h.S.FFprobe, f.Path)
+		f.Probe = library.ProbeFile(h.S.FFprobe, f)
 		h.S.Lib.SetProbe(f.ID, f.Probe)
 	}
 	pr := f.Probe
 	if pr == nil {
 		pr = &library.Probe{}
 	}
-	src := stream.OfflineSource{Path: f.Path, Duration: pr.Duration, Height: pr.Height, VideoCodec: pr.VideoCodec,
+	src := stream.OfflineSource{Path: f.Source(), Duration: pr.Duration, Height: pr.Height, VideoCodec: pr.VideoCodec,
 		VideoProfile: pr.VideoProfile, PixFmt: pr.PixFmt, VideoBitrate: pr.VideoBitrate, AudioCodec: pr.AudioCodec, Origin: "jellyfin"}
 	for _, t := range pr.AudioTracks {
 		if t.Index == 0 {

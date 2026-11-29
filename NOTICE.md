@@ -36,11 +36,15 @@ Kompatibilität mit Synology-Protokollen bedeutet keine offizielle Unterstützun
   *This product uses the TMDB API but is not endorsed or certified by TMDB.*
   Optional [OMDb](https://www.omdbapi.com/) (eigener Schlüssel).
 - Bilder werden nur lokal zwischengespeichert, nicht weiterverbreitet.
+- TV-Mediatheken (optional): Sendungslisten über [MediathekViewWeb](https://mediathekviewweb.de/)
+  (Filmliste des Projekts [MediathekView](https://mediathekview.de/)); die Videos kommen
+  unverändert von den Servern der Sender, die Vorschaubilder der Folgen von deren Sendungsseiten (nur lokal
+  zwischengespeichert). Die Rechte an Sendungen und Bildern liegen bei den Sendern.
 
 ## Enthaltene Fremdsoftware
 
-- `internal/admin/web/hls.light.min.js`: [hls.js](https://github.com/video-dev/hls.js) 1.5.20,
-  Apache License 2.0 (`hls.LICENSE.txt`).
+- `internal/admin/web/hls.min.js`: [hls.js](https://github.com/video-dev/hls.js) 1.5.20 (vollständige Fassung,
+  unverändert aus dem npm-Paket), Apache License 2.0 (`hls.LICENSE.txt`).
 - Server: ausschließlich Go-Standardbibliothek (BSD-Lizenz).
 - FFmpeg wird **nicht** mitgeliefert, sondern ein vorhandenes genutzt (z.B. SynoCommunity-Paket
   `ffmpeg7`). Grund: Lizenz- und Patentfragen (HEVC, AAC u.a.) liegen damit beim jeweiligen Paket.

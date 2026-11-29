@@ -87,8 +87,17 @@ func streamOpen(c *Ctx) {
 		webapi.Fail(c.W, webapi.ErrVSNoStreamFormat)
 		return
 	}
+	if stream.IsRemoteHLS(f.Source()) {
+		// Livestream bzw. HLS-Sendung der Mediathek: die App bekommt die Liste
+		// des Senders (stream → ServeRaw) und spielt sie selbst, ohne FFmpeg.
+		st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Source(), format, op.Device)
+		c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
+		log.Printf("streaming: %s öffnet %q (%s, Gerät %q) → HLS des Senders, unverändert", c.Sess.Account, logName(c, f), format, op.Device)
+		webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
+		return
+	}
 	if f.Probe.NeedsProbe(c.S.FFprobe) {
-		f.Probe = library.RunProbe(c.S.FFprobe, f.Path)
+		f.Probe = library.ProbeFile(c.S.FFprobe, f)
 		c.Lib.SetProbe(f.ID, f.Probe)
 	}
 	audio := 0
@@ -99,7 +108,7 @@ func streamOpen(c *Ctx) {
 		audio = 0 // unbekannte Spur-ID → erste Spur
 	}
 	caps := capsFromRequest(c, op.Device)
-	d := stream.Decide(f.Probe, f.Path, caps)
+	d := stream.Decide(f.Probe, f.Source(), caps)
 	hasFF := c.S.HLS != nil && c.S.HLS.FFmpeg != ""
 	switch format {
 	case "raw":
@@ -166,10 +175,10 @@ func streamOpen(c *Ctx) {
 			return
 		}
 	}
-	st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Path, format, op.Device)
+	st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Source(), format, op.Device)
 	if d.Mode != stream.ModeDirect {
 		if !hasFF {
-			if format != "hls" && stream.Decide(f.Probe, f.Path, caps).Mode == stream.ModeDirect {
+			if format != "hls" && stream.Decide(f.Probe, f.Source(), caps).Mode == stream.ModeDirect {
 				// Ohne FFmpeg: Originaldatei (AVPlayer/ExoPlayer erkennen MP4 selbst).
 				log.Printf("streaming: FFmpeg fehlt – liefere Originaldatei für %s", filepath.Base(f.Path))
 				webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
@@ -195,7 +204,7 @@ func streamOpen(c *Ctx) {
 			d.Duration = f.Probe.Duration // durchsuchbare Liste: Fortsetzen/Vorspulen
 			resume = resumePoint(c, f.ID, d.Duration)
 		}
-		job, err := c.S.HLS.Start(c.Sess.Account, f.Path, d, resume, audio)
+		job, err := c.S.HLS.Start(c.Sess.Account, f.Source(), d, resume, audio)
 		if err != nil {
 			c.S.Streams.Close(st.ID, c.Sess.Account)
 			log.Printf("streaming: %v", err)
@@ -210,7 +219,7 @@ func streamOpen(c *Ctx) {
 		}
 	}
 	c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
-	log.Printf("streaming: %s öffnet %q (%s, Gerät %q, UA %q) → %s (%s)", c.Sess.Account, filepath.Base(f.Path), format, op.Device,
+	log.Printf("streaming: %s öffnet %q (%s, Gerät %q, UA %q) → %s (%s)", c.Sess.Account, logName(c, f), format, op.Device,
 		truncateUA(c.Req.HTTP.UserAgent()), d.Mode, d.Reason)
 	webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
 }
@@ -218,10 +227,21 @@ func streamOpen(c *Ctx) {
 // playTitle: Anzeigename für die Verbindungsliste.
 func playTitle(c *Ctx, f library.File) string {
 	if it, ok := c.Lib.Item(f.ItemID); ok {
+		if f.IsRemote() {
+			return library.RemoteTitle(it)
+		}
 		if it.Kind == "episode" {
 			return fmt.Sprintf("%s S%02dE%02d", it.Show, it.Season, it.Episode)
 		}
 		return it.DisplayTitle()
+	}
+	return filepath.Base(f.Path)
+}
+
+// logName: Dateiname fürs Protokoll (Mediathek: Serie und Titel).
+func logName(c *Ctx, f library.File) string {
+	if f.IsRemote() {
+		return playTitle(c, f)
 	}
 	return filepath.Base(f.Path)
 }
@@ -370,7 +390,7 @@ func fileWithProbe(c *Ctx, id int) (library.File, bool) {
 	if id >= stream.ProducedBase {
 		f, t, ok := producedFile(c, id)
 		if ok && t.OutProbe == nil && c.S.FFprobe != "" {
-			f.Probe = library.RunProbe(c.S.FFprobe, f.Path)
+			f.Probe = library.ProbeFile(c.S.FFprobe, f)
 		}
 		return f, ok
 	}
@@ -379,7 +399,7 @@ func fileWithProbe(c *Ctx, id int) (library.File, bool) {
 		return f, false
 	}
 	if f.Probe.NeedsProbe(c.S.FFprobe) || f.Probe.NeedsProfiles(c.S.FFprobe) {
-		f.Probe = library.RunProbe(c.S.FFprobe, f.Path)
+		f.Probe = library.ProbeFile(c.S.FFprobe, f)
 		c.Lib.SetProbe(f.ID, f.Probe)
 	}
 	return f, true
@@ -428,6 +448,10 @@ func fileDownload(c *Ctx) {
 	}
 	f, ok := c.Lib.File(id)
 	name := filepath.Base(f.Path)
+	if ok && f.IsRemote() {
+		it, _ := c.Lib.Item(f.ItemID)
+		name = library.FileName(it, f)
+	}
 	if id >= stream.ProducedBase { // Ergebnis einer Offline-Umwandlung
 		var t stream.OfflineTask
 		if f, t, ok = producedFile(c, id); ok {
@@ -443,10 +467,17 @@ func fileDownload(c *Ctx) {
 		_, _ = c.W.Write([]byte(`{"error":{"code":100},"success":false}`))
 		return
 	}
+	if stream.IsRemoteHLS(f.Source()) {
+		log.Printf("download: %q ist ein Livestream bzw. eine HLS-Liste – nicht herunterladbar", logName(c, f))
+		c.W.Header().Set("Content-Type", "application/json")
+		c.W.WriteHeader(http.StatusNotFound)
+		_, _ = c.W.Write([]byte(`{"error":{"code":100},"success":false}`))
+		return
+	}
 	c.W.Header().Set("Content-Disposition", "attachment; filename=\""+asciiName(name)+"\"; filename*=UTF-8''"+url.PathEscape(name))
 	log.Printf("download: %s als „%s“ (%.1f MB, %s)", f.Path, name, float64(f.Size)/1e6, c.Sess.Account)
 	c.S.Conns().Play(c.Sess.Key, "", "Download: "+playTitle(c, f))
-	stream.ServeRaw(c.W, c.Req.HTTP, f.Path)
+	stream.ServeRaw(c.W, c.Req.HTTP, f.Source())
 }
 
 // asciiName: Ersatzname für alte Clients (nur druckbares ASCII, ohne ").
@@ -645,7 +676,7 @@ func (s *Server) SubtitleText(f library.File, id string) ([]byte, error) {
 		var err error
 		switch {
 		case sub.Embedded:
-			data, err = s.ffmpegSRT(f.Path, "0:s:"+strconv.Itoa(sub.Index))
+			data, err = s.ffmpegSRT(f.Source(), "0:s:"+strconv.Itoa(sub.Index))
 		case sub.Format == "ass":
 			if data, err = s.ffmpegSRT(sub.Path, "0:s:0"); err != nil {
 				data, err = os.ReadFile(sub.Path)

@@ -1,0 +1,143 @@
+package stream
+
+import (
+	"io"
+	"log"
+	"mime"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// remoteClient: Abruf von Mediathek-Sendungen (ohne Gesamtzeitlimit – Videos
+// laufen lange; nur die Antwort muss zügig kommen).
+var remoteClient = &http.Client{Transport: &http.Transport{
+	Proxy:                 http.ProxyFromEnvironment,
+	ResponseHeaderTimeout: 20 * time.Second,
+	IdleConnTimeout:       60 * time.Second,
+}}
+
+// ServeRemote reicht eine Sendung aus der Mediathek durch (Direktwiedergabe,
+// Download) – mit Bereichsanfragen, damit Spulen funktioniert. name: Dateiname
+// für den Download (leer = abspielen).
+func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
+	method := http.MethodGet
+	if r.Method == http.MethodHead {
+		method = http.MethodHead
+	}
+	req, err := http.NewRequestWithContext(r.Context(), method, src, nil)
+	if err != nil {
+		http.Error(w, "Adresse der Sendung ungültig", http.StatusBadGateway)
+		return
+	}
+	for _, h := range []string{"Range", "If-Range"} {
+		if v := r.Header.Get(h); v != "" {
+			req.Header.Set(h, v)
+		}
+	}
+	req.Header.Set("User-Agent", "DS-Video-Revival")
+	resp, err := remoteClient.Do(req)
+	if err != nil {
+		http.Error(w, "Mediathek nicht erreichbar", http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
+		if v := resp.Header.Get(h); v != "" {
+			w.Header().Set(h, v)
+		}
+	}
+	if name != "" {
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": name}))
+	}
+	w.WriteHeader(resp.StatusCode)
+	if method != http.MethodGet {
+		return
+	}
+	n, rerr, werr := copyBody(w, resp.Body)
+	if werr != nil || rerr == nil || resp.ContentLength <= 0 || n >= resp.ContentLength {
+		return // fertig, Player weg oder Länge unbekannt
+	}
+	// Die Verbindung zum Sender brach ab (Server kappen stockende
+	// Verbindungen, wenn der Player gerade nicht liest): ab der erreichten
+	// Stelle neu anfragen und lückenlos weiterreichen – der Player merkt nichts.
+	start := int64(0)
+	if resp.StatusCode == http.StatusPartialContent {
+		if s, ok := rangeStart(resp.Header.Get("Content-Range")); ok {
+			start = s
+		} else {
+			return
+		}
+	} else if resp.StatusCode != http.StatusOK {
+		return
+	}
+	end := start + resp.ContentLength - 1
+	validator := resp.Header.Get("ETag")
+	if validator == "" {
+		validator = resp.Header.Get("Last-Modified")
+	}
+	for fails := 0; n < resp.ContentLength && fails < 8 && r.Context().Err() == nil; {
+		pos := start + n
+		req, _ := http.NewRequestWithContext(r.Context(), http.MethodGet, src, nil)
+		req.Header.Set("Range", "bytes="+strconv.FormatInt(pos, 10)+"-"+strconv.FormatInt(end, 10))
+		if validator != "" {
+			req.Header.Set("If-Range", validator)
+		}
+		req.Header.Set("User-Agent", "DS-Video-Revival")
+		resp2, err := remoteClient.Do(req)
+		if err != nil {
+			fails++
+			time.Sleep(time.Duration(fails) * 500 * time.Millisecond)
+			continue
+		}
+		if s, ok := rangeStart(resp2.Header.Get("Content-Range")); resp2.StatusCode != http.StatusPartialContent || !ok || s != pos {
+			resp2.Body.Close()
+			log.Printf("streaming: Mediathek-Verbindung abgebrochen, Fortsetzen nicht möglich (HTTP %d)", resp2.StatusCode)
+			return // Datei geändert oder keine Bereichsanfragen
+		}
+		m, rerr, werr := copyBody(w, resp2.Body)
+		resp2.Body.Close()
+		n += m
+		if werr != nil {
+			return
+		}
+		if m > 0 {
+			fails = 0
+		} else if rerr != nil {
+			fails++
+		}
+	}
+}
+
+// copyBody kopiert und unterscheidet Lese- (Sender) von Schreibfehlern (Player).
+func copyBody(w io.Writer, r io.Reader) (n int64, readErr, writeErr error) {
+	buf := make([]byte, 64<<10)
+	for {
+		k, err := r.Read(buf)
+		if k > 0 {
+			wk, werr := w.Write(buf[:k])
+			n += int64(wk)
+			if werr != nil {
+				return n, nil, werr
+			}
+		}
+		if err == io.EOF {
+			return n, nil, nil
+		}
+		if err != nil {
+			return n, err, nil
+		}
+	}
+}
+
+// rangeStart: Anfang aus „Content-Range: bytes a-b/total“.
+func rangeStart(cr string) (int64, bool) {
+	cr = strings.TrimSpace(strings.TrimPrefix(cr, "bytes "))
+	i := strings.IndexByte(cr, '-')
+	if i <= 0 {
+		return 0, false
+	}
+	v, err := strconv.ParseInt(cr[:i], 10, 64)
+	return v, err == nil
+}

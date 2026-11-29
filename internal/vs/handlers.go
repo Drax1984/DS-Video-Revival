@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/webapi"
 )
@@ -209,6 +210,9 @@ func libraryList(key string) handlerFunc {
 		}
 		for _, l := range c.S.Cfg().Libraries {
 			libs = append(libs, map[string]any{"id": l.ID, "is_public": l.IsPublic, "title": l.Title, "type": l.Type, "visible": true})
+		}
+		if c.S.MediathekAllowed(c.Sess) { // abonnierte Sendungen der Mediatheken (als Serien)
+			libs = append(libs, map[string]any{"id": config.MediathekLibraryID, "is_public": true, "title": c.S.Cfg().Mediathek.LibTitle(), "type": "tvshow", "visible": true})
 		}
 		off, lim := c.Req.Int("offset", 0), c.Req.Int("limit", 0)
 		total := len(libs)

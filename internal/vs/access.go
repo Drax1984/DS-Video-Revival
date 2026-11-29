@@ -119,6 +119,25 @@ func (s *Server) MayDownload(sess auth.Session) bool {
 	return false
 }
 
+// MediathekAllowed: darf die Sitzung die Mediathek sehen? Leere Liste = alle;
+// Administratoren immer.
+func (s *Server) MediathekAllowed(sess auth.Session) bool {
+	cfg := s.Cfg()
+	if !cfg.Mediathek.Enabled || s.ConnBlocked(sess) {
+		return false
+	}
+	if len(cfg.Mediathek.Allow) == 0 || s.IsAppAdmin(sess) {
+		return true
+	}
+	keys := principalKeys(cfg, strings.ToLower(sess.Account))
+	for _, k := range cfg.Mediathek.Allow {
+		if keys[strings.ToLower(k)] {
+			return true
+		}
+	}
+	return false
+}
+
 // AccessFor: was darf die Sitzung sehen?
 func (s *Server) AccessFor(sess auth.Session) *library.Access {
 	if s.ConnBlocked(sess) {
@@ -126,7 +145,7 @@ func (s *Server) AccessFor(sess auth.Session) *library.Access {
 		return &a
 	}
 	cfg := s.Cfg()
-	restricted := len(cfg.Restrictions) > 0
+	restricted := len(cfg.Restrictions) > 0 || len(cfg.Mediathek.Allow) > 0
 	for _, f := range cfg.Folders {
 		if len(f.Allow) > 0 {
 			restricted = true
@@ -142,6 +161,9 @@ func (s *Server) AccessFor(sess auth.Session) *library.Access {
 	user := strings.ToLower(sess.Account)
 	keys := principalKeys(cfg, user)
 	a := &library.Access{MaxFSK: -1, Folders: []string{}}
+	if s.MediathekAllowed(sess) {
+		a.Folders = append(a.Folders, library.MediathekFolder)
+	}
 	for _, f := range cfg.Folders {
 		if len(f.Allow) == 0 {
 			a.Folders = append(a.Folders, f.Path)

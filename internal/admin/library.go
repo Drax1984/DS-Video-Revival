@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"dsvideorevival/internal/auth"
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/vs"
@@ -210,7 +211,9 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			e.MyRating = mine[ratingKey(it.Kind, it.ID)]
 			if dsmAdmin {
 				for _, f := range h.S.Lib.Files(it) {
-					e.Paths = append(e.Paths, f.Path)
+					if !f.IsRemote() {
+						e.Paths = append(e.Paths, f.Path)
+					}
 				}
 			}
 			out = append(out, e)
@@ -306,18 +309,32 @@ type fileInfo struct {
 	Probe    *library.Probe  `json:"probe,omitempty"`
 	Position int             `json:"position"`
 	Plan     stream.Decision `json:"plan"`
+	// Mediathek-Sendung: Sender und Seite in der Mediathek
+	Channel string `json:"channel,omitempty"`
+	Website string `json:"website,omitempty"`
+}
+
+// remoteItem: Folge aus der Mediathek (keine Datei auf der NAS)?
+func (h *Handler) remoteItem(it library.Item) bool {
+	fs := h.S.Lib.Files(it)
+	return len(fs) > 0 && fs[0].IsRemote()
 }
 
 func (h *Handler) fileInfos(it library.Item, account string, caps stream.Caps) []fileInfo {
 	var out []fileInfo
 	for _, f := range h.S.Lib.Files(it) {
-		if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" {
-			f.Probe = library.RunProbe(h.S.FFprobe, f.Path)
+		// Mediathek: erst beim Abspielen analysieren (Netz, viele Folgen)
+		if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" && !f.IsRemote() {
+			f.Probe = library.ProbeFile(h.S.FFprobe, f)
 			h.S.Lib.SetProbe(f.ID, f.Probe)
 		}
 		ws, _ := h.S.Lib.Watch(account, f.ID)
-		out = append(out, fileInfo{ID: f.ID, Name: filepath.Base(f.Path), Size: f.Size, Probe: f.Probe, Position: ws.Position,
-			Plan: stream.Decide(f.Probe, f.Path, caps)})
+		fi := fileInfo{ID: f.ID, Name: library.FileName(it, f), Size: f.Size, Probe: f.Probe, Position: ws.Position,
+			Plan: stream.Decide(f.Probe, f.Source(), caps)}
+		if f.Remote != nil {
+			fi.Channel, fi.Website = f.Remote.Channel, f.Remote.Website
+		}
+		out = append(out, fi)
 	}
 	return out
 }
@@ -339,7 +356,12 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 			http.NotFound(w, r)
 			return
 		}
-		eps, _ := h.lib(sess).Items(library.Query{Kind: "episode", ShowID: id})
+		newest := sh.LibraryID == config.MediathekLibraryID // Mediathek: neueste Sendung oben
+		q := library.Query{Kind: "episode", ShowID: id}
+		if newest {
+			q.SortBy, q.Desc = "added", true // Sendezeit
+		}
+		eps, _ := h.lib(sess).Items(q)
 		type ep struct {
 			ID       int        `json:"id"`
 			Season   int        `json:"season"`
@@ -367,7 +389,7 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 		fsk, fskManual := h.S.Lib.EffectiveFSK("tvshow", sh.ID)
 		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "meta": sh.Meta, "fsk": fsk, "fsk_manual": fskManual,
 			"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey("tvshow", sh.ID)],
-			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list})
+			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest})
 		return
 	}
 	it, ok := h.lib(sess).Item(id)
@@ -378,7 +400,7 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 	fsk, fskManual := h.S.Lib.EffectiveFSK(it.Kind, it.ID)
 	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": it.DisplayTitle(), "custom_title": it.CustomTitle, "year": metaYear(it.Meta, it.Year),
 		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Meta, "fsk": fsk, "fsk_manual": fskManual,
-		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0, "recycle": recycleAvailable(h.firstFilePath(it)),
+		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0 && !h.remoteItem(it), "recycle": recycleAvailable(h.firstFilePath(it)),
 		"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey(it.Kind, it.ID)],
 		"poster":    imgURL(it.Kind, it.ID, "poster", it.PosterPath()), "backdrop": imgURL(it.Kind, it.ID, "backdrop", it.BackdropPath()),
 		"files": h.fileInfos(it, sess.Account, caps)})
@@ -419,21 +441,25 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 		caps = stream.CapsApple
 	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) {
-		f.Probe = library.RunProbe(h.S.FFprobe, f.Path)
+		f.Probe = library.ProbeFile(h.S.FFprobe, f)
 		h.S.Lib.SetProbe(f.ID, f.Probe)
 	}
-	d := stream.Decide(f.Probe, f.Path, caps)
+	d := stream.Decide(f.Probe, f.Source(), caps)
 	if req.Force == "transcode" {
 		d = stream.Decision{Mode: stream.ModeTranscode, Reason: "manuell erzwungen"}
+	}
+	name := filepath.Base(f.Path)
+	if stream.IsRemoteHLS(f.Source()) { // Livestream: HLS des Senders (hls.js/nativ)
+		d, name = stream.Decision{Mode: stream.ModeDirect, Reason: "HLS des Senders"}, "sender.m3u8"
 	}
 	if d.Mode == stream.ModeDirect {
 		tok := stream.NewStreamID()
 		h.mu.Lock()
-		h.raw[tok] = rawToken{path: f.Path, account: sess.Account, key: sess.Key, created: time.Now()}
+		h.raw[tok] = rawToken{path: f.Source(), account: sess.Account, key: sess.Key, created: time.Now()}
 		h.mu.Unlock()
 		h.S.Conns().Play(sess.Key, tok, h.playTitle(sess, f))
 		writeJSON(w, map[string]any{"mode": d.Mode, "reason": d.Reason, "token": tok,
-			"url": "/dsvr/media/raw/" + tok + "/" + filepath.Base(f.Path), "start": req.Start})
+			"url": "/dsvr/media/raw/" + tok + "/" + name, "start": req.Start})
 		return
 	}
 	if h.S.HLS == nil {
@@ -443,7 +469,7 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 	if f.Probe != nil && f.Probe.Duration > 0 {
 		d.Duration = f.Probe.Duration
 	}
-	j, err := h.S.HLS.Start(sess.Account, f.Path, d, req.Start, 0)
+	j, err := h.S.HLS.Start(sess.Account, f.Source(), d, req.Start, 0)
 	if err != nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
 		writeJSON(w, map[string]any{"error": err.Error()})
@@ -463,6 +489,9 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 // playTitle: Anzeigename für die Verbindungsliste.
 func (h *Handler) playTitle(sess auth.Session, f library.File) string {
 	if it, ok := h.lib(sess).Item(f.ItemID); ok {
+		if f.IsRemote() {
+			return library.RemoteTitle(it)
+		}
 		if it.Kind == "episode" {
 			return fmt.Sprintf("%s S%02dE%02d", it.Show, it.Season, it.Episode)
 		}

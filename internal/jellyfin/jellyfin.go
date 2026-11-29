@@ -36,6 +36,7 @@ import (
 	"dsvideorevival/internal/auth"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/listen"
+	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/upstream"
 	"dsvideorevival/internal/vs"
 )
@@ -422,15 +423,18 @@ func (h *Handler) webClient(x *req) {
 	case "", "index.html":
 		b, err = webFS.ReadFile("web/index.html")
 		ctype = "text/html; charset=utf-8"
-		x.w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:")
+		// Livestreams lädt der Player direkt beim Sender (stream.ServeRemoteHLS)
+		cdn := stream.CSPMediaHosts(h.S.Lib.RemoteHLSHosts())
+		x.w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: "+cdn+
+			"; connect-src 'self' "+cdn+"; worker-src 'self' blob:")
 	case "main.dsvr.bundle.js", "app.js": // app.js: ältere, zwischengespeicherte Seiten
 		b, err = webFS.ReadFile("web/app.js")
 		ctype = "text/javascript; charset=utf-8"
 	case "style.css":
 		b, err = webFS.ReadFile("web/style.css")
 		ctype = "text/css; charset=utf-8"
-	case "hls.light.min.js":
-		b, err = admin.Asset("hls.light.min.js")
+	case "hls.min.js", "hls.light.min.js": // vollständige Fassung (eigene Tonspuren der Livestreams); alter Name für zwischengespeicherte Seiten
+		b, err = admin.Asset("hls.min.js")
 		ctype = "text/javascript; charset=utf-8"
 	case "logo.webp":
 		b, err = admin.Asset("logo.webp")

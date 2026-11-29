@@ -21,6 +21,7 @@ import (
 	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/listen"
+	"dsvideorevival/internal/mediathek"
 	"dsvideorevival/internal/metadata"
 	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/upstream"
@@ -54,6 +55,8 @@ type Server struct {
 
 	// Jellyfin: Jellyfin-kompatible Schnittstelle (nil = nicht eingebunden).
 	Jellyfin JellyfinAPI
+	// Mediathek: abonnierte Sendungen der öffentlich-rechtlichen Mediatheken.
+	Mediathek *mediathek.Manager
 }
 
 // Cfg returns the current configuration (atomar austauschbar über die Admin-UI).

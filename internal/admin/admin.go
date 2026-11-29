@@ -20,6 +20,7 @@ import (
 
 	"dsvideorevival/internal/auth"
 	"dsvideorevival/internal/config"
+	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/vs"
 )
 
@@ -76,7 +77,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !strings.HasPrefix(r.URL.Path, "/dsvr/api/") {
-		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob:; worker-src 'self' blob:"+sameHostConnect(r))
+		// Livestreams lädt der Player direkt beim Sender (stream.ServeRemoteHLS)
+		cdn := stream.CSPMediaHosts(h.S.Lib.RemoteHLSHosts())
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; media-src 'self' blob: "+cdn+
+			"; worker-src 'self' blob:; connect-src 'self'"+sameHostConnect(r)+" "+cdn)
 		w.Header().Set("Cache-Control", "no-cache") // nach Updates sofort die neue Oberfläche laden
 		h.files.ServeHTTP(w, r)
 		return
@@ -118,7 +122,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]any{"account": sess.Account, "admin": h.S.IsAppAdmin(sess), "dsm_admin": h.S.Auth.IsAdmin(sess), "version": Version,
 			"tmdb": h.S.Cfg().TMDbKey != "", "meta": meta, "ffmpeg": h.S.HLS != nil && h.S.HLS.FFmpeg != "",
-			"aac": h.S.HLS.CanEncodeAAC(), "h264": h.S.HLS.CanEncodeH264(), "libraries": libsOrEmpty(h.S.Cfg().Libraries),
+			"aac": h.S.HLS.CanEncodeAAC(), "h264": h.S.HLS.CanEncodeH264(), "libraries": h.userLibraries(sess),
 			"blocked": blocked, "jellyfin": h.S.Jellyfin != nil && h.S.Cfg().JellyfinEnabled})
 		return
 	case "/dsvr/api/library":
@@ -186,6 +190,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.metaAction(w, r)
 	case "/dsvr/api/access":
 		h.access(w, r, sid)
+	case "/dsvr/api/vsimport":
+		h.vsImport(w, r)
+	case "/dsvr/api/mediathek":
+		h.mediathek(w, r)
+	case "/dsvr/api/mediathek/search":
+		h.mediathekSearch(w, r)
+	case "/dsvr/api/mediathek/refresh":
+		h.mediathekRefresh(w, r)
 	case "/dsvr/api/connections":
 		h.connections(w, r, sess)
 	case "/dsvr/api/fsk":
@@ -246,7 +258,8 @@ func (h *Handler) status(w http.ResponseWriter, sess auth.Session) {
 		"user":                  sess.Account,
 		"folders":               folders,
 		"library":               h.S.Lib.Stats(),
-		"sessions":              h.S.Auth.Sessions.Count(),
+		"mediathek":             h.mediathekStatus(),
+		"active_sessions":       h.S.Conns().ActiveCount(),
 		"streams":               h.S.Streams.Count(),
 		"experimental_shapes":   c.ExperimentalShapes,
 		"advertise":             c.Advertise,
@@ -366,5 +379,5 @@ func sameHostConnect(r *http.Request) string {
 	if !reHostname.MatchString(host) {
 		return ""
 	}
-	return "; connect-src 'self' http://" + host + ":* https://" + host + ":*"
+	return " http://" + host + ":* https://" + host + ":*"
 }

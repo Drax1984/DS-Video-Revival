@@ -275,3 +275,25 @@ func TestConnReplacedOnRelogin(t *testing.T) {
 		t.Fatalf("Sitzung mit Wiedergabe ersetzt: %+v", r.List())
 	}
 }
+
+// TestConnActiveCount: „Aktive Sitzungen“ (Status) zählt nur Verbindungen,
+// die gerade genutzt werden – ruhende und getrennte nicht.
+func TestConnActiveCount(t *testing.T) {
+	r := NewConns()
+	r.Touch("a", "anna", false, ConnInfo{Kind: "app", Device: "iOS", IP: "10.0.0.1"})
+	r.Touch("b", "max", false, ConnInfo{Kind: "web", Device: "Safari", IP: "10.0.0.2"})
+	r.Touch("c", "tom", false, ConnInfo{Kind: "jellyfin", Device: "Android", IP: "10.0.0.3"})
+	r.Play("c", "job1", "Film")
+	if n := r.ActiveCount(); n != 3 {
+		t.Fatalf("aktiv: %d", n)
+	}
+	r.mu.Lock()
+	r.m["b"].LastSeen = time.Now().Add(-10 * time.Minute) // ruhend
+	r.mu.Unlock()
+	if _, _, ok := r.Kick("a", 0); !ok {
+		t.Fatal("Kick")
+	}
+	if n := r.ActiveCount(); n != 1 {
+		t.Fatalf("nach Ruhe und Trennen: %d", n)
+	}
+}
