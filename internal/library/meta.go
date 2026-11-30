@@ -1,6 +1,10 @@
 package library
 
-import "time"
+import (
+	"path/filepath"
+	"strings"
+	"time"
+)
 
 // Meta: Metadaten eines Films, einer Serie oder Episode (Metadata Engine).
 type Meta struct {
@@ -113,6 +117,9 @@ func (ix *Index) ClearMeta(id int) {
 // Nur gültige Bilddateien: ein fehlendes oder kaputtes lokales Plakat fällt
 // auf das Plakat aus den Metadaten zurück.
 func (it Item) PosterPath() string {
+	if it.CustomPoster != "" && ValidImage(it.CustomPoster) {
+		return it.CustomPoster
+	}
 	if it.Poster != "" && ValidImage(it.Poster) {
 		return it.Poster
 	}
@@ -125,6 +132,9 @@ func (it Item) PosterPath() string {
 // PosterPath: bestes gültiges Plakat einer Serie (lokal vor Metadaten vor
 // dem Bild des Senders bei Mediathek-Serien).
 func (sh Show) PosterPath() string {
+	if sh.CustomPoster != "" && ValidImage(sh.CustomPoster) {
+		return sh.CustomPoster
+	}
 	if sh.Poster != "" && ValidImage(sh.Poster) {
 		return sh.Poster
 	}
@@ -137,10 +147,49 @@ func (sh Show) PosterPath() string {
 	return ""
 }
 
-// BackdropPath returns the cached backdrop.
+// BackdropPath: hochgeladenes Banner, sonst das der Metadaten.
 func (it Item) BackdropPath() string {
+	if it.CustomBackdrop != "" && ValidImage(it.CustomBackdrop) {
+		return it.CustomBackdrop
+	}
 	if it.Meta != nil {
 		return it.Meta.Backdrop
+	}
+	return ""
+}
+
+// AppBackdropVariant: Fassung eines hochgeladenen Banners für die DS-video-Apps
+// (1392×1080, das ganze 16:9-Banner in voller Breite in der Mitte, oben und
+// unten unscharf aufgefüllt). Die iOS-App zeigt das Banner einer Serie in
+// einem Feld von etwa 1,29:1 und schnitt bei 16:9 links und rechts ab (Logos);
+// Apps mit 16:9-Feld schneiden nur die Füllung ab.
+func AppBackdropVariant(p string) string {
+	return strings.TrimSuffix(p, filepath.Ext(p)) + ".app.jpg"
+}
+
+// appBackdrop: Fassung für die Apps, wenn das Banner hochgeladen ist.
+func appBackdrop(custom, fallback string) string {
+	if custom != "" && fallback == custom {
+		if v := AppBackdropVariant(custom); ValidImage(v) {
+			return v
+		}
+	}
+	return fallback
+}
+
+// AppBackdropPath: Banner für die DS-video-Apps (siehe AppBackdropVariant).
+func (it Item) AppBackdropPath() string { return appBackdrop(it.CustomBackdrop, it.BackdropPath()) }
+
+// AppBackdropPath: Banner einer Serie für die DS-video-Apps.
+func (sh Show) AppBackdropPath() string { return appBackdrop(sh.CustomBackdrop, sh.BackdropPath()) }
+
+// BackdropPath: Banner einer Serie (hochgeladen vor Metadaten).
+func (sh Show) BackdropPath() string {
+	if sh.CustomBackdrop != "" && ValidImage(sh.CustomBackdrop) {
+		return sh.CustomBackdrop
+	}
+	if sh.Meta != nil {
+		return sh.Meta.Backdrop
 	}
 	return ""
 }
@@ -177,6 +226,34 @@ func (s Show) DisplayTitle() string {
 		return s.Meta.Title
 	}
 	return s.Title
+}
+
+// SetCustomImage setzt (path != "") oder entfernt ein hochgeladenes Cover
+// (typ "poster") bzw. Banner ("backdrop"). Liefert den bisherigen Pfad.
+func (ix *Index) SetCustomImage(kind string, id int, typ, path string) (old string, ok bool) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	var poster, backdrop *string
+	if kind == "tvshow" {
+		sh := ix.data.Shows[id]
+		if sh == nil {
+			return "", false
+		}
+		poster, backdrop = &sh.CustomPoster, &sh.CustomBackdrop
+	} else {
+		it := ix.data.Items[id]
+		if it == nil || it.Kind != kind {
+			return "", false
+		}
+		poster, backdrop = &it.CustomPoster, &it.CustomBackdrop
+	}
+	dst := poster
+	if typ == "backdrop" {
+		dst = backdrop
+	}
+	old, *dst = *dst, path
+	_ = ix.saveLocked()
+	return old, true
 }
 
 // SetTitle setzt (title != "") oder entfernt den von Hand gesetzten Titel.

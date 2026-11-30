@@ -41,14 +41,26 @@ pre{background:var(--code);padding:10px;border-radius:8px;max-height:60vh;overfl
 .libbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px;padding:8px 10px;background:var(--subbar);border:1px solid var(--line);border-radius:10px}
 .libbar .seg{background:var(--card);max-width:100%;flex-wrap:wrap}
 .libbar .seg button{flex:1 1 auto;white-space:nowrap}
-@media (max-width:699px){.libbar .seg{display:flex;width:100%}.libbar .seg button{padding:7px 10px}.libbar #sort{flex:1 1 auto}}
-@media (min-width:700px){.libbar{position:sticky;top:var(--top-h,58px);z-index:4;box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}}
+.libbar{position:sticky;top:var(--top-h,58px);z-index:4;box-shadow:0 6px 14px -10px rgba(0,0,0,.45)}
 .pwwrap{position:relative;display:block;max-width:520px;margin-top:4px}
 label .pwwrap input{margin-top:0;padding-right:42px}
 .pwtoggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);background:transparent;border:0;color:var(--muted);padding:5px 7px;line-height:0;border-radius:6px}
 .pwtoggle:hover,.pwtoggle:focus-visible{color:var(--fg);background:var(--subbar)}
 .pwtoggle .eye-off,.pwtoggle[aria-pressed="true"] .eye-on{display:none}.pwtoggle[aria-pressed="true"] .eye-off{display:inline}
 .libbar input[type=search]{flex:1 1 220px;min-width:0}
+/* Handy: Die Kopfzeile scrollt weg (sie belegte im Hochformat ein Drittel des
+   Bildschirms), die Leiste der Mediathek bleibt oben stehen – kompakt:
+   Bibliotheken in einer waagrecht wischbaren Zeile, darunter Suche und Sortierung. */
+@media (max-width:699px){
+  .top{position:static}
+  .libbar{top:0;gap:6px 8px;margin:0 -16px 14px;padding:6px 10px;border-radius:0;border-width:0 0 1px}
+  .libbar .seg{display:flex;width:100%;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+  .libbar .seg::-webkit-scrollbar{display:none}
+  .libbar .seg button{flex:0 0 auto;padding:6px 12px}
+  .libbar input[type=search]{flex:1 1 0;padding-top:6px;padding-bottom:6px}
+  .libbar #sort{flex:0 1 auto;max-width:38%;padding-top:5px;padding-bottom:5px}
+  .libbar #libCount{font-size:12px;white-space:nowrap}
+}
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
 .seg button{border:0;border-radius:0;background:transparent;color:var(--fg);padding:7px 14px}
 .seg button.active{background:var(--accent);color:var(--accent-fg)}
@@ -104,6 +116,11 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .ep p.es{color:var(--fg);opacity:.85;line-height:1.45}.ep p.etech{font-size:12.5px}
 .ep button{flex:0 0 auto;padding:5px 12px}
 .adminbox{margin-top:18px;border-top:1px dashed var(--line);padding-top:6px}
+.imgedit{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
+.imgslot{display:flex;flex-direction:column;gap:8px;max-width:100%}
+.imgprev{background:var(--poster) center/cover no-repeat;border:1px solid var(--line);border-radius:6px}
+.imgprev.poster{width:100px;height:150px}.imgprev.backdrop{width:240px;max-width:100%;aspect-ratio:16/9}
+.imgbtns{display:flex;gap:8px;flex-wrap:wrap}
 @media (max-width:640px){.dbody{flex-direction:column;margin-top:-80px;padding:0 14px 16px}.dposter{width:120px;flex-basis:auto}.dinfo{padding-top:0}.hero{height:180px}.ep img{width:90px;flex-basis:90px}}
 
 .overlay.dark{background:#000;padding:0;align-items:center}

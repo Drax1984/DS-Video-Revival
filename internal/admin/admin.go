@@ -204,6 +204,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.fsk(w, r)
 	case "/dsvr/api/title":
 		h.setTitle(w, r, sess)
+	case "/dsvr/api/image":
+		h.customImage(w, r, sess)
 	case "/dsvr/api/tree":
 		h.tree(w, r, sess)
 	case "/dsvr/api/dup-ignore":

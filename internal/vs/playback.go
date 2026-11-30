@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -61,7 +62,17 @@ func streamOpen(c *Ctx) {
 		ID int `json:"id"`
 	}
 	if c.Req.Has("file") {
-		if err := c.Req.JSON("file", &file); err != nil {
+		// Die ID kommt als Zahl, bei DS video für Samsung-TV als Zeichenkette
+		// (file={"id":"19260"}).
+		var raw struct {
+			ID json.RawMessage `json:"id"`
+		}
+		err := c.Req.JSON("file", &raw)
+		if err == nil {
+			file.ID, err = strconv.Atoi(strings.Trim(string(raw.ID), `" `))
+		}
+		if err != nil {
+			log.Printf("streaming: open mit unlesbarer Datei-Angabe file=%q", c.Req.Params.Get("file"))
 			webapi.Fail(c.W, webapi.ErrNoParameter)
 			return
 		}
@@ -113,9 +124,6 @@ func streamOpen(c *Ctx) {
 	switch format {
 	case "raw":
 		d = stream.Decision{Mode: stream.ModeDirect, Reason: "raw angefordert"}
-		if f.Probe != nil && f.Probe.Duration > 0 && resumePoint(c, f.ID, f.Probe.Duration) > 0 {
-			log.Printf("wiedergabe: App spielt die Originaldatei direkt (raw) – hier bestimmt die App die Startstelle, Fortsetzen durch den Server nicht möglich")
-		}
 	case "hls":
 		// Die App fordert „hls“ (Umwandlung) bei HEVC/>1080p oder Qualitätsprofilen an.
 		d = transcodeFor(f.Probe, op.Profile, caps)
@@ -199,12 +207,14 @@ func streamOpen(c *Ctx) {
 				c.S.Conns().Forget(old)
 			}
 		}
-		resume := 0.0
 		if f.Probe != nil && f.Probe.Duration > 0 {
 			d.Duration = f.Probe.Duration // durchsuchbare Liste: Fortsetzen/Vorspulen
-			resume = resumePoint(c, f.ID, d.Duration)
 		}
-		job, err := c.S.HLS.Start(c.Sess.Account, f.Source(), d, resume, audio)
+		// Immer am Anfang: Die Apps fragen selbst „Fortsetzen?“ (Position und
+		// Anteil stehen seit 0.6.9 in jedem Dateiobjekt) und springen bei „Ja“
+		// selbst an die Stelle. Eine Startstelle vom Server (#EXT-X-START) setzte
+		// sonst auch bei „Nein“ fort.
+		job, err := c.S.HLS.Start(c.Sess.Account, f.Source(), d, 0, audio)
 		if err != nil {
 			c.S.Streams.Close(st.ID, c.Sess.Account)
 			log.Printf("streaming: %v", err)
@@ -214,9 +224,6 @@ func streamOpen(c *Ctx) {
 		}
 		c.S.Streams.Attach(st.ID, job.ID)
 		c.S.Conns().Play(c.Sess.Key, job.ID, "")
-		if job.ResumeAt > 0 {
-			log.Printf("wiedergabe: Fortsetzen bei %s (zuletzt gesehen), Zurückspulen an den Anfang ist möglich", hms(resume))
-		}
 	}
 	c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
 	log.Printf("streaming: %s öffnet %q (%s, Gerät %q, UA %q) → %s (%s)", c.Sess.Account, logName(c, f), format, op.Device,
@@ -298,8 +305,17 @@ func transcodeFor(p *library.Probe, profile string, caps stream.Caps) stream.Dec
 	return d
 }
 
+// streamParamID: Stream-ID aus „id“ (iOS/Android) bzw. „stream_id“
+// (DS video für Samsung-TV, auch für close).
+func streamParamID(c *Ctx) string {
+	if id := c.Req.Str("id"); id != "" {
+		return id
+	}
+	return c.Req.Str("stream_id")
+}
+
 func streamStream(c *Ctx) {
-	id := c.Req.Str("id")
+	id := streamParamID(c)
 	if c.Blocked {
 		webapi.Fail(c.W, webapi.ErrUnknown)
 		return
@@ -336,7 +352,7 @@ func streamStream(c *Ctx) {
 }
 
 func streamClose(c *Ctx) {
-	id := c.Req.Str("id")
+	id := streamParamID(c)
 	if st, err := c.S.Streams.Get(id, c.Sess.Account); err == nil && st.HLSJob != "" && c.S.HLS != nil {
 		c.S.HLS.Stop(st.HLSJob)
 	}
@@ -345,19 +361,6 @@ func streamClose(c *Ctx) {
 }
 
 // ---------- Wiedergabeposition ----------
-
-// resumePoint: Startstelle beim Öffnen. Die iOS-App fragt die gespeicherte
-// Position nie ab (kein WatchStatus getinfo), meldet sie aber laufend
-// (setinfo). Deshalb setzt der Server die HLS-Startstelle selbst
-// (#EXT-X-START), so wie die Android-App nach getinfo fortsetzt. Nicht bei
-// weniger als 30 s Laufzeit oder in den letzten 3 Minuten (Abspann).
-func resumePoint(c *Ctx, fileID int, duration float64) float64 {
-	ws, ok := c.Lib.Watch(c.Sess.Account, fileID)
-	if !ok || ws.Position < 30 || float64(ws.Position) > duration-180 {
-		return 0
-	}
-	return float64(ws.Position)
-}
 
 func watchSet(c *Ctx) {
 	id := c.Req.Int("id", -1)

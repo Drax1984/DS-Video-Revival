@@ -162,6 +162,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	case strings.HasPrefix(p, "/webapi/"):
+		// DS video für Samsung-TV (Tizen) läuft als gepackte Web-App mit
+		// Herkunft „file://“; Webseiten im Browser senden diese nie.
+		if r.Header.Get("Origin") == "file://" {
+			w.Header().Set("Access-Control-Allow-Origin", "file://")
+		}
 		s.serveWebAPI(w, r)
 		return
 	case strings.HasPrefix(p, "/hls/") && s.HLS != nil:
@@ -395,7 +400,9 @@ func (s *Server) advertisedDefs() map[string]webapi.APIDef {
 // DSM-Antwort geholt und um die Video-Station-Einträge ergänzt – so sehen
 // Clients exakt die APIs ihrer NAS plus Video Station.
 func (s *Server) handleAPIInfo(w http.ResponseWriter, req *webapi.Request) {
-	if req.Method != "query" {
+	// DSM nimmt Methodennamen ohne Rücksicht auf Groß-/Kleinschreibung an
+	// (DS video für Samsung-TV: „method=Query“).
+	if !strings.EqualFold(req.Method, "query") {
 		webapi.Fail(w, webapi.ErrNoSuchMethod)
 		return
 	}
@@ -437,18 +444,25 @@ func (s *Server) handleAPIInfo(w http.ResponseWriter, req *webapi.Request) {
 }
 
 func (s *Server) handleVS(w http.ResponseWriter, req *webapi.Request) {
+	reject := func(code int, why string) {
+		if s.LogCalls {
+			log.Printf("vs: %s v%d %s abgelehnt (Code %d) – %s, params=%v", req.API, req.Version, req.Method, code, why, paramKeys(req.Params))
+		}
+		webapi.Fail(w, code)
+	}
 	def, ok := s.Registry[req.API]
 	if !ok {
 		s.Rec.Record(req.API, req.Version, req.Method, "API nicht in Original-Registry", paramKeys(req.Params))
-		webapi.Fail(w, webapi.ErrNoSuchAPI)
+		reject(webapi.ErrNoSuchAPI, "API unbekannt")
 		return
 	}
 	if req.Method == "" || req.Version == 0 {
-		webapi.Fail(w, webapi.ErrNoParameter)
+		reject(webapi.ErrNoParameter, "Methode oder Version fehlt")
 		return
 	}
+	req.Method = canonMethod(req.API, req.Method)
 	if req.Version < def.MinVersion || req.Version > def.MaxVersion {
-		webapi.Fail(w, webapi.ErrVersionNotSupport)
+		reject(webapi.ErrVersionNotSupport, "Version nicht unterstützt")
 		return
 	}
 	sess, code := s.Auth.Validate(req.HTTP.Context(), req.SID())
@@ -469,7 +483,7 @@ func (s *Server) handleVS(w http.ResponseWriter, req *webapi.Request) {
 			note = "Methode nicht in Original-Registry für diese Version"
 		}
 		s.Rec.Record(req.API, req.Version, req.Method, note, paramKeys(req.Params))
-		webapi.Fail(w, webapi.ErrNoSuchMethod)
+		reject(webapi.ErrNoSuchMethod, note)
 		return
 	}
 	blocked := s.TouchConn(sess, req.HTTP, "app")
@@ -502,4 +516,19 @@ func ImplStatus() []map[string]string {
 		}
 	}
 	return out
+}
+
+// canonMethod: Methodenname in der Schreibweise der Implementierung. DSM
+// unterscheidet bei Methoden nicht nach Groß-/Kleinschreibung, manche Apps
+// schreiben sie groß (DS video für Samsung-TV: „Query“).
+func canonMethod(api, method string) string {
+	if _, ok := implTable[api][method]; ok {
+		return method
+	}
+	for m := range implTable[api] {
+		if strings.EqualFold(m, method) {
+			return m
+		}
+	}
+	return method
 }

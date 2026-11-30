@@ -2,6 +2,59 @@
 
 Installationspakete: [Releases](../../releases). Welches Paket für welche NAS: [README](README.md#welches-paket-für-welche-synology).
 
+## 0.7.0 – 30.11.2026
+
+- **DS video für Samsung-TV (Tizen):** Die App (getestet mit DS video 10.7.0 auf einem Smart Monitor M5) meldet sich
+  an, zeigt Filme und Serien mit Plakaten und spielt ab – über die DSM-Adresse ohne Port wie die übrigen Apps.
+  - Die App schreibt Methodennamen groß (`method=Query`, `Login`); DSM nimmt das an, DS Video Revival lehnte die
+    Abfrage der Schnittstellen ab („Login failed … DSM version is newer than 4.2“). Methodennamen gelten jetzt ohne
+    Unterscheidung von Groß- und Kleinschreibung.
+  - Die App läuft als Web-App mit dem User-Agent des Fernsehers und schickt ihre Aufrufe per POST. DSMs Webserver
+    reicht sie jetzt an das Paket weiter, erkannt an User-Agent („SMART-TV“/„Tizen“) zusammen mit der Herkunft
+    `file://` der App; Browser auf dem Fernseher und andere Apps bleiben unberührt. Antworten an die App tragen die
+    passende CORS-Freigabe (nur für `file://`).
+  - Abspielen: Datei-ID als Zeichenkette (`file={"id":"19260"}`) und `stream_id` statt `id` (Player des Fernsehers)
+    werden angenommen.
+  - Serie öffnen: `SYNO.VideoStation.TVShow getinfo` ergänzt.
+  - Plakate: Die App lädt die Bilder nacheinander und hört beim ersten fehlenden Bild ganz auf. Titel ohne Bild
+    bekommen für diese App ein neutrales Platzhalterbild.
+  - Ordneransicht („by folder“): Dateien tragen für diese App den Typ „file“ statt des Bibliothekstyps (die App
+    zeigte sonst „No videos available“; beim Original nicht belegt). Andere Apps unverändert.
+- **Fortsetzen in DS video:** Bei „Nein“ auf die Frage „Möchten Sie dort fortsetzen, wo Sie letztes Mal gestoppt
+  haben?“ spielte die App trotzdem ab der gespeicherten Stelle. Der Server setzte die Startstelle selbst (aus der
+  Zeit, als die iOS-App noch nicht fragte). Seit 0.6.9 steht die Position in jedem Dateiobjekt, die Apps fragen
+  selbst und springen bei „Ja“ an die Stelle – der Server startet deshalb immer am Anfang.
+- **Livestreams der Mediatheken ohne Wiedergabeposition:** Für Livestreams wird keine Position mehr gespeichert
+  oder gemeldet (auch früher gespeicherte nicht). Die DS-video-Apps sprangen sonst beim Öffnen der Serie zur
+  „zuletzt gesehenen“ Folge (Reiter „Episode“) statt in der Übersicht zu bleiben. Sendungen auf Abruf behalten ihre
+  Position.
+- **Cover und Banner von Hand** (Weboberfläche, Administratoren, Titel öffnen → „Cover und Banner“): eigenes Bild
+  hochladen oder zurücksetzen – für Filme, Serien (auch der TV-Mediatheken), Heimvideos und TV-Aufnahmen,
+  zusätzlich zum Zuordnen per IMDb/TMDb. Hochgeladene Bilder haben Vorrang vor Bildern neben der Datei und aus den
+  Metadaten und gelten in allen Apps (DS video, Jellyfin, Weboberfläche). Gespeichert im Datenordner unter
+  `images/custom`.
+  - FFmpeg bringt sie auf das Format der Apps und wandelt sie nach JPEG (auch WebP): Cover 1000×1500 (2:3), ganz
+    sichtbar, die Ränder füllt das Bild selbst unscharf (z.B. ein quadratisches Logo); Banner 1920×1080 (16:9),
+    auf Breite und Höhe skaliert und mittig beschnitten (nur sehr breite oder hohe Bilder werden aufgefüllt).
+  - Die DS-video-Apps bekommen für Banner eine eigene Fassung (1392×1080): Die iOS-App zeigt das Banner in einem
+    Feld von etwa 1,29:1 und schnitt bei 16:9 links und rechts ab (bei Logos fehlte der Rand der Schrift). Darin
+    steht das ganze Banner in voller Breite, oben und unten unscharf aufgefüllt; Apps mit 16:9-Feld schneiden nur
+    diese Füllung ab.
+- **Weboberfläche:**
+  - Anmeldung: Haken **„Angemeldet bleiben“**. Die Sitzung übersteht dann Schließen des Browsers, Ruhezustand und
+    neue Tabs, gilt 30 statt 7 Tage seit der letzten Nutzung, und das Paket hält die DSM-Sitzung wach, damit DSM
+    sie nicht wegen Untätigkeit beendet (das Passwort wird nicht gespeichert). Abmelden, Trennen unter
+    „Verbindungen“ und Beenden der Sitzung in DSM wirken wie bisher.
+  - Mediathek auf dem Handy: Die Leiste mit Filme/Serien/…, Suche und Sortierung bleibt auch im Hochformat beim
+    Scrollen oben stehen – kompakt (Bibliotheken in einer waagrecht wischbaren Zeile, darunter Suche und
+    Sortierung); die Kopfzeile scrollt dort weg (sie belegte rund ein Drittel des Bildschirms). Ab 700 Pixel Breite
+    bleiben beide stehen.
+- **Jellyfin-App fürs iPhone:** „Anderen Server wählen“ auf der Anmeldeseite gibt es nur noch in der App für
+  Android (dort öffnet er die Serverauswahl der App); auf dem iPhone verwaltet die App ihre Server unter
+  „Einstellungen“.
+- **Protokoll:** Abgelehnte Video-Station-Aufrufe (unbekannte API oder Methode, nicht unterstützte Version, fehlende
+  Angaben) und Bildanfragen ohne Bild („vs: kein Banner für id …“) stehen mit Grund im Protokoll.
+
 ## 0.6.9 – 29.11.2026
 
 - **TV-Mediatheken:** Neuer Reiter **TV-Mediatheken** in der Weboberfläche (Administratoren). Sendungen der

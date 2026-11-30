@@ -1,6 +1,6 @@
 # Kompatibilität
 
-Stand: 0.6.6. ✔ = im Feldtest mit der Original-App bestätigt.
+Stand: 0.7.0. ✔ = im Feldtest mit der Original-App bestätigt.
 
 ## Clients
 
@@ -9,6 +9,7 @@ Stand: 0.6.6. ✔ = im Feldtest mit der Original-App bestätigt.
 | DS video iOS/iPadOS (iPhone) | ✔ | ✔ Filme, Serien, Ordner | ✔ | ✔ Offline-Download/-Umwandlung |
 | DS video Android TV | ✔ | ✔ | ✔ | |
 | DS video Android (Smartphone) | ✔ | ✔ | ✔ | ✔ Offline-Download/-Umwandlung |
+| DS video Samsung-TV (Tizen, z.B. Smart Monitor M5, App 10.7.0) | ✔ | ✔ Filme, Serien | ✔ | Ordneransicht: Rückmeldung offen |
 | DS video tvOS (Apple TV) | Rückmeldung offen | | | |
 | DS video Fire TV | Rückmeldung offen | | | |
 | Weboberfläche (Chrome/Edge/Safari/Firefox, Desktop und Smartphone) | ✔ | ✔ | ✔ | Verwaltung |

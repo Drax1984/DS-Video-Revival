@@ -36,6 +36,7 @@
       <label>Konto <input name="account" autocomplete="username" required></label>
       <label>Passwort <span class="pwwrap"><input name="passwd" type="password" autocomplete="current-password" required><button type="button" id="pwToggle" class="pwtoggle" aria-pressed="false" aria-label="Passwort anzeigen" title="Passwort anzeigen"><svg class="eye-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg><svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 19c-7 0-11-7-11-7a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M14.12 14.12a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button></span></label>
       <label id="otpRow">Bestätigungscode (2FA) <input name="otp_code" inputmode="numeric" autocomplete="one-time-code"></label>
+      <label class="check"><input type="checkbox" name="remember" value="1"> Angemeldet bleiben</label>
       <button type="submit">Anmelden</button>
       <p id="loginErr" class="err" role="alert"></p>
     </form>
@@ -276,6 +277,12 @@
             <button type="button" id="dTitleReset" class="secondary">Automatisch</button>
           </form>
           <p id="dTitleMsg" class="muted"></p>
+          <h4>Cover und Banner</h4>
+          <div class="imgedit">
+            <div class="imgslot"><div id="dImgPoster" class="imgprev poster" role="img" aria-label="Cover"></div><div class="imgbtns"><button type="button" data-imgpick="poster">Cover wählen …</button><button type="button" class="secondary" data-imgreset="poster">Zurücksetzen</button></div><input type="file" accept="image/*" data-imgup="poster" hidden></div>
+            <div class="imgslot"><div id="dImgBackdrop" class="imgprev backdrop" role="img" aria-label="Banner"></div><div class="imgbtns"><button type="button" data-imgpick="backdrop">Banner wählen …</button><button type="button" class="secondary" data-imgreset="backdrop">Zurücksetzen</button></div><input type="file" accept="image/*" data-imgup="backdrop" hidden></div>
+          </div>
+          <p id="dImgMsg" class="muted"></p>
           <h4>Metadaten korrigieren</h4>
           <form id="assignForm" class="row wrap">
             <input name="ref" placeholder="IMDb-ID (tt0068646), Wikidata (Q47703) oder TMDb-Nr." required>

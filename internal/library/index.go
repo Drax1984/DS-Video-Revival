@@ -53,6 +53,10 @@ type Item struct {
 	FSK        *int   `json:"fsk,omitempty"` // manuell gesetzte FSK (nil = aus Metadaten)
 	// CustomTitle: in der Weboberfläche von Hand gesetzter Titel (hat Vorrang).
 	CustomTitle string `json:"custom_title,omitempty"`
+	// CustomPoster/CustomBackdrop: in der Weboberfläche hochgeladenes Cover
+	// bzw. Banner (haben Vorrang vor lokalen Bildern und Metadaten).
+	CustomPoster   string `json:"custom_poster,omitempty"`
+	CustomBackdrop string `json:"custom_backdrop,omitempty"`
 	// TV-Aufnahmen: Sender und Aufnahmezeit (aus dem Dateinamen).
 	Channel  string `json:"channel,omitempty"`
 	Recorded string `json:"recorded,omitempty"`
@@ -70,6 +74,9 @@ type Show struct {
 	FSK       *int   `json:"fsk,omitempty"` // manuell gesetzte FSK
 	// CustomTitle: in der Weboberfläche von Hand gesetzter Titel (hat Vorrang).
 	CustomTitle string `json:"custom_title,omitempty"`
+	// CustomPoster/CustomBackdrop: hochgeladenes Cover bzw. Banner (Vorrang).
+	CustomPoster   string `json:"custom_poster,omitempty"`
+	CustomBackdrop string `json:"custom_backdrop,omitempty"`
 	// ChannelPoster: Bild des Senders für Mediathek-Serien, wenn die
 	// Metadaten-Suche kein Plakat hat (ChannelPosterAt: letzter Versuch).
 	ChannelPoster   string `json:"channel_poster,omitempty"`
@@ -505,6 +512,9 @@ type Query struct {
 func (ix *Index) lastWatchLocked(account string, it *Item) int64 {
 	var last int64
 	for _, fid := range it.FileIDs {
+		if ix.liveLocked(fid) {
+			continue
+		}
 		w, ok := ix.data.Watch[account][fid]
 		if !ok && account != "" {
 			w, ok = ix.data.Watch[""][fid] // Positionen aus Versionen vor der Benutzererkennung
@@ -742,6 +752,9 @@ func (ix *Index) SetProbe(fileID int, p *Probe) {
 func (ix *Index) SetWatch(account string, fileID, pos int) error {
 	ix.mu.Lock()
 	defer ix.mu.Unlock()
+	if ix.liveLocked(fileID) {
+		return nil // Livestream: keine Position (siehe File.IsLive)
+	}
 	m := ix.data.Watch[account]
 	if m == nil {
 		m = map[int]WatchState{}
@@ -797,6 +810,9 @@ func (ix *Index) Ratings(account string) map[string]float64 {
 func (ix *Index) Watch(account string, fileID int) (WatchState, bool) {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
+	if ix.liveLocked(fileID) {
+		return WatchState{}, false // auch früher gespeicherte Positionen nicht melden
+	}
 	w, ok := ix.data.Watch[account][fileID]
 	if !ok && account != "" {
 		// Positionen aus Versionen vor der Benutzererkennung (Konto "").

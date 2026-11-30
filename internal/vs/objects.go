@@ -411,10 +411,7 @@ func emptyList(key string) handlerFunc {
 
 func showImage(sh library.Show, backdrop bool) string {
 	if backdrop {
-		if sh.Meta != nil {
-			return sh.Meta.Backdrop
-		}
-		return ""
+		return sh.BackdropPath()
 	}
 	return sh.PosterPath()
 }

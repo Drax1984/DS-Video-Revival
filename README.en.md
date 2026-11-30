@@ -6,7 +6,7 @@
 
 Synology removed Video Station with DSM 7.2.2. DS Video Revival is an independent
 DSM package (`.spk`) that behaves like the former Video Station towards the
-**unmodified original apps** DS video (iOS/iPadOS, Android, Android TV): same
+**unmodified original apps** DS video (iOS/iPadOS, Android, Android TV, Samsung TV): same
 address as DSM, no port needed, sign-in with your DSM account.
 
 🇩🇪 [Deutsche Anleitung](README.md) (full documentation is in German)

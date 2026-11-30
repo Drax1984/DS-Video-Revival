@@ -33,6 +33,13 @@ type Adapter struct {
 	AdminUsers map[string]bool
 	// RevalidateAfter: wie lange eine DSM-Validierung gültig bleibt.
 	RevalidateAfter time.Duration
+	// KeepAliveEvery: Abstand, in dem DSM-Sitzungen mit „Angemeldet bleiben“
+	// bei DSM genutzt werden (0 = Standard 10 Minuten).
+	KeepAliveEvery time.Duration
+
+	keepMu   sync.Mutex
+	keep     map[string]bool // sids mit „Angemeldet bleiben“ (nur im Speicher)
+	keepOnce sync.Once
 }
 
 // NewAdapter wires the adapter.
@@ -59,6 +66,17 @@ func (a *Adapter) HandleAuth(w http.ResponseWriter, req *webapi.Request, rawBody
 	if a.Mode == "local" {
 		a.handleLocal(w, req, ip)
 		return
+	}
+	// Methodenname klein an DSM (DS video für Samsung-TV schreibt Methoden
+	// groß, z.B. „Login“).
+	if req.Method != method {
+		rawBody = setParam(req, rawBody, "method", method)
+		req.Method = method
+	}
+	// „Angemeldet bleiben“ der Weboberfläche – eigener Parameter, nicht an DSM.
+	remember := req.Params.Get("dsvr_remember") == "1"
+	if req.Params.Has("dsvr_remember") {
+		rawBody = delParam(req, rawBody, "dsvr_remember")
 	}
 	account := req.Str("account")
 	sidBefore := req.SID()
@@ -210,7 +228,12 @@ func (a *Adapter) HandleAuth(w http.ResponseWriter, req *webapi.Request, rawBody
 					a.Sessions.MarkValidated(sid, info.IsAdmin)
 				}
 				a.rememberSession(account, used)
-				log.Printf("auth: %q angemeldet über DSM (Sitzung %s%s, %.1f s)", account, used, info.note(), time.Since(t0).Seconds())
+				if remember && sessName == "DSVideoRevival" {
+					a.Sessions.SetRemember(sid)
+					a.keepAlive(sid)
+				}
+				log.Printf("auth: %q angemeldet über DSM (Sitzung %s%s, %.1f s%s)", account, used, info.note(), time.Since(t0).Seconds(),
+					map[bool]string{true: ", angemeldet bleiben"}[remember && sessName == "DSVideoRevival"])
 			}
 		case "logout":
 			if sidBefore != "" {
@@ -257,7 +280,8 @@ func (a *Adapter) handleLocal(w http.ResponseWriter, req *webapi.Request, ip str
 		a.Limiter.Success(ip)
 		sid := NewSID()
 		mgr := u.IsManager
-		a.Sessions.Put(sid, Session{Account: u.Account, SessionName: req.Str("session"), IsManager: &mgr})
+		a.Sessions.Put(sid, Session{Account: u.Account, SessionName: req.Str("session"), IsManager: &mgr,
+			Remember: req.Params.Get("dsvr_remember") == "1" && req.Str("session") == "DSVideoRevival"})
 		if req.Str("format") != "sid" {
 			http.SetCookie(w, &http.Cookie{Name: "id", Value: sid, Path: "/", HttpOnly: true, SameSite: http.SameSiteLaxMode})
 		}
@@ -337,7 +361,63 @@ func (a *Adapter) Validate(ctx context.Context, sid string) (Session, int) {
 	}
 	a.Sessions.MarkValidated(sid, isMgr)
 	sess, _ = a.Sessions.Get(sid)
+	if sess.Remember {
+		a.keepAlive(sid) // nach einem Neustart des Pakets wieder wach halten
+	}
 	return sess, 0
+}
+
+// keepAlive: DSM-Sitzung mit „Angemeldet bleiben“ regelmäßig bei DSM nutzen,
+// damit DSM sie nicht wegen Untätigkeit beendet (Handy oder Laptop liegt weg).
+// Die sid steht nur im Speicher (sessions.json enthält nur Hashes); nach einem
+// Neustart des Pakets meldet die nächste Nutzung sie wieder an. Endet die
+// Sitzung bei DSM (abgemeldet, getrennt, abgelaufen), endet auch das Wachhalten.
+func (a *Adapter) keepAlive(sid string) {
+	if a.Mode != "dsm" || a.Upstream == nil {
+		return
+	}
+	a.keepMu.Lock()
+	if a.keep == nil {
+		a.keep = map[string]bool{}
+	}
+	a.keep[sid] = true
+	a.keepMu.Unlock()
+	a.keepOnce.Do(func() { go a.keepLoop() })
+}
+
+func (a *Adapter) keepLoop() {
+	every := a.KeepAliveEvery
+	if every <= 0 {
+		every = 10 * time.Minute
+	}
+	for range time.Tick(every) {
+		a.keepTick()
+	}
+}
+
+func (a *Adapter) keepTick() {
+	a.keepMu.Lock()
+	sids := make([]string, 0, len(a.keep))
+	for sid := range a.keep {
+		sids = append(sids, sid)
+	}
+	a.keepMu.Unlock()
+	for _, sid := range sids {
+		sess, ok := a.Sessions.Peek(sid)
+		if ok && sess.Remember {
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			valid, known, _, _, why := a.checkUpstream(ctx, sid)
+			cancel()
+			if valid || !known {
+				continue // genutzt bzw. DSM gerade nicht erreichbar
+			}
+			log.Printf("auth: DSM hat die Sitzung von %q beendet (%s) – angemeldet bleiben endet", sess.Account, why)
+			a.Sessions.Delete(sid)
+		}
+		a.keepMu.Lock()
+		delete(a.keep, sid)
+		a.keepMu.Unlock()
+	}
 }
 
 // checkUpstream prüft eine DSM-sid. Ergebnis: valid/known – „known“ ist nur
@@ -534,6 +614,40 @@ func (a *Adapter) logoutUpstream(sid string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_, _ = a.Upstream.Call(ctx, "auth.cgi", url.Values{"api": {"SYNO.API.Auth"}, "version": {"6"}, "method": {"logout"}, "_sid": {sid}})
+}
+
+// setParam ersetzt einen vorhandenen Parameter in Adresse und Formular.
+func setParam(req *webapi.Request, raw []byte, key, val string) []byte {
+	if q := req.HTTP.URL.Query(); q.Has(key) {
+		q.Set(key, val)
+		req.HTTP.URL.RawQuery = q.Encode()
+	}
+	if strings.HasPrefix(req.HTTP.Header.Get("Content-Type"), "application/x-www-form-urlencoded") || req.HTTP.Header.Get("Content-Type") == "" {
+		if v, err := url.ParseQuery(string(raw)); err == nil && v.Has(key) {
+			v.Set(key, val)
+			raw = []byte(v.Encode())
+			req.HTTP.ContentLength = int64(len(raw))
+		}
+	}
+	if req.Params.Has(key) {
+		req.Params.Set(key, val)
+	}
+	return raw
+}
+
+// delParam entfernt einen Parameter aus Adresse und Formular.
+func delParam(req *webapi.Request, raw []byte, key string) []byte {
+	if q := req.HTTP.URL.Query(); q.Has(key) {
+		q.Del(key)
+		req.HTTP.URL.RawQuery = q.Encode()
+	}
+	if v, err := url.ParseQuery(string(raw)); err == nil && v.Has(key) {
+		v.Del(key)
+		raw = []byte(v.Encode())
+		req.HTTP.ContentLength = int64(len(raw))
+	}
+	req.Params.Del(key)
+	return raw
 }
 
 // rewriteSession: session=from (z.B. VideoStation) → to (Formular und URL).

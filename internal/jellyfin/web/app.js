@@ -14,7 +14,6 @@
   const EN = {
     "Suchen": "Search", "Abmelden": "Sign out", "Konto": "Account", "Passwort": "Password", "Anmelden": "Sign in",
     "Mit Quick Connect anmelden": "Sign in with Quick Connect", "Anderen Server wählen": "Choose another server",
-    "Server wechseln: in der App unten auf „Einstellungen“ tippen und dort den Server wählen oder hinzufügen.": "To switch servers, tap “Settings” at the bottom of the app and choose or add the server there.",
     "Code in der Weboberfläche von DS Video Revival unter „Jellyfin-Apps“ bestätigen:": "Confirm this code in the DS Video Revival web interface under “Jellyfin apps”:",
     "Wartet auf Bestätigung …": "Waiting for confirmation …", "Schließen": "Close", "Startseite": "Home",
     "Weiterschauen": "Continue watching", "Als Nächstes": "Next up", "Neu: {0}": "New: {0}", "Keine Titel.": "No titles.",
@@ -131,17 +130,12 @@
       } catch (e) { stopQC(); $("#loginErr").textContent = e.message; }
     }, 3000);
   });
-  // Anderen Server wählen: Die App „Jellyfin“ für Android öffnet ihre
-  // Serverauswahl. Die App fürs iPhone bietet dafür keinen Aufruf, dort
-  // verwaltet ihr Reiter „Einstellungen“ die Server.
+  // Anderen Server wählen: nur in der App „Jellyfin“ für Android – sie öffnet
+  // damit ihre Serverauswahl. Die App fürs iPhone bietet dafür keinen Aufruf
+  // (dort verwaltet ihr Reiter „Einstellungen“ die Server), daher dort kein Knopf.
   const srvSelect = () => !!(window.NativeInterface && typeof window.NativeInterface.openServerSelection === "function");
-  const expoApp = () => !!(window.ReactNativeWebView || window.ExpoAppInfo || (window.NativeShell && typeof window.NativeShell.downloadFile === "function"));
-  function srvBtnShow() { $("#srvBtn").hidden = !(srvSelect() || expoApp()); }
-  $("#srvBtn").addEventListener("click", () => {
-    if (srvSelect()) { window.NativeInterface.openServerSelection(); return; }
-    $("#srvHint").textContent = t("Server wechseln: in der App unten auf „Einstellungen“ tippen und dort den Server wählen oder hinzufügen.");
-    $("#srvHint").hidden = false;
-  });
+  function srvBtnShow() { $("#srvBtn").hidden = !srvSelect(); }
+  $("#srvBtn").addEventListener("click", () => { if (srvSelect()) window.NativeInterface.openServerSelection(); });
   async function logout() { try { await api("/Sessions/Logout", { method: "POST" }); } catch (e) { /* lokal trotzdem */ } signedOut(); }
   // App „Jellyfin“ für Android: Sie hat keine eigene Leiste wie die App fürs
   // iPhone. Downloads, App-Einstellungen und Serverwahl öffnet bei Jellyfin das

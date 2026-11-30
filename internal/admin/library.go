@@ -81,10 +81,7 @@ func (h *Handler) serveMedia(w http.ResponseWriter, r *http.Request) {
 		if sh, ok := h.lib(sess).Show(id); ok {
 			path = sh.PosterPath()
 			if backdrop {
-				path = ""
-				if sh.Meta != nil {
-					path = sh.Meta.Backdrop
-				}
+				path = sh.BackdropPath()
 			}
 		}
 	default:
@@ -381,13 +378,9 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 			}
 			list = append(list, x)
 		}
-		p := sh.PosterPath()
-		var bd string
-		if sh.Meta != nil {
-			bd = sh.Meta.Backdrop
-		}
+		p, bd := sh.PosterPath(), sh.BackdropPath()
 		fsk, fskManual := h.S.Lib.EffectiveFSK("tvshow", sh.ID)
-		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "meta": sh.Meta, "fsk": fsk, "fsk_manual": fskManual,
+		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "custom_poster": sh.CustomPoster != "", "custom_backdrop": sh.CustomBackdrop != "", "meta": sh.Meta, "fsk": fsk, "fsk_manual": fskManual,
 			"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey("tvshow", sh.ID)],
 			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest})
 		return
@@ -398,7 +391,7 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 		return
 	}
 	fsk, fskManual := h.S.Lib.EffectiveFSK(it.Kind, it.ID)
-	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": it.DisplayTitle(), "custom_title": it.CustomTitle, "year": metaYear(it.Meta, it.Year),
+	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": it.DisplayTitle(), "custom_title": it.CustomTitle, "custom_poster": it.CustomPoster != "", "custom_backdrop": it.CustomBackdrop != "", "year": metaYear(it.Meta, it.Year),
 		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Meta, "fsk": fsk, "fsk_manual": fskManual,
 		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0 && !h.remoteItem(it), "recycle": recycleAvailable(h.firstFilePath(it)),
 		"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey(it.Kind, it.ID)],

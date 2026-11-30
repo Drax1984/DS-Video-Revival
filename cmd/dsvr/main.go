@@ -187,6 +187,7 @@ func cmdServe(args []string) error {
 	go srv.Mediathek.Run(context.Background()) // nach srv.Meta (OnChange)
 	scanCh := make(chan struct{}, 1)
 	adm := admin.New(srv, *cfgPath, *logPath, scanCh)
+	go adm.NormalizeCustomImages(context.Background())
 	admin.BridgePort, _ = strconv.Atoi(DSMBridgePort)
 	restartCh := make(chan struct{}, 1)
 	adm.Restart = func() {

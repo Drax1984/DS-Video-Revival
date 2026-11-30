@@ -40,6 +40,20 @@ func (f File) Source() string {
 // IsRemote: Sendung aus der Mediathek (keine Datei auf der NAS).
 func (f File) IsRemote() bool { return f.Remote != nil }
 
+// IsLive: Livestream der Mediathek (HLS-Liste ohne Laufzeit). Dafür werden
+// keine Wiedergabepositionen gespeichert – „Gesehen bis 2:00:08“ ergibt bei
+// einem laufenden Programm keinen Sinn, und die DS-video-Apps sprangen beim
+// Öffnen der Serie sonst zur „zuletzt gesehenen“ Folge (Reiter Episode).
+func (f File) IsLive() bool {
+	return f.Remote != nil && remoteContainer(f.Remote.URL) == "m3u8" && (f.Probe == nil || f.Probe.Duration <= 0)
+}
+
+// liveLocked: Datei ist ein Livestream (siehe IsLive).
+func (ix *Index) liveLocked(fileID int) bool {
+	f := ix.data.Files[fileID]
+	return f != nil && f.IsLive()
+}
+
 // remoteContainer: Format aus der Adresse („mp4“, „m3u8“).
 func remoteContainer(u string) string {
 	if pu, err := url.Parse(u); err == nil {

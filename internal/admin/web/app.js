@@ -4,21 +4,31 @@
   const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
   const t = window.I18N.t, tc = window.I18N.tc, L = window.I18N.locale;
   window.I18N.apply(document.body);
+  // Sitzung: im Tab (sessionStorage) oder bei „Angemeldet bleiben“ dauerhaft
+  // im Browser (localStorage) – übersteht Schließen des Browsers und Ruhezustand.
   let sid = "";
-  try { sid = sessionStorage.getItem("dsvr_sid") || ""; } catch (e) { /* kein Speicher */ }
+  const store = (k) => { try { return sessionStorage.getItem(k) || localStorage.getItem(k) || ""; } catch (e) { return ""; } };
+  sid = store("dsvr_sid");
   let me = null, cfg = null, kind = "movie", libId = 0, lib = [], current = null, playing = null;
   const isApple = /iPhone|iPad|iPod|Macintosh/.test(navigator.userAgent) && !!document.createElement("video").canPlayType("application/vnd.apple.mpegurl");
   const client = isApple ? "apple" : "browser";
 
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-  const saveSid = (v) => { sid = v; try { v ? sessionStorage.setItem("dsvr_sid", v) : sessionStorage.removeItem("dsvr_sid"); } catch (e) {} };
+  // keep: dauerhaft speichern („Angemeldet bleiben“); leeres v löscht überall.
+  const keep = (k, v, persist) => {
+    try {
+      sessionStorage.removeItem(k); localStorage.removeItem(k);
+      if (v) (persist ? localStorage : sessionStorage).setItem(k, v);
+    } catch (e) { /* kein Speicher */ }
+  };
+  const saveSid = (v, persist) => { sid = v; keep("dsvr_sid", v, persist); };
   const fmtTime = (s) => { s = Math.floor(s || 0); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
   const fmtSize = (b) => b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
   const planLabel = { direct: t("Direktwiedergabe"), remux: t("Umverpacken (HLS)"), transcode: t("Umwandeln nach H.264") };
 
   async function api(path, opts = {}) {
     const r = await fetch("/dsvr/api/" + path, { ...opts, headers: { "X-DSVR-SID": sid, "X-DSVR-SYNOTOKEN": synoToken(), "Content-Type": "application/json", ...(opts.headers || {}) } });
-    if (r.status === 401) { showLogin(); throw new Error(NOT_LOGGED_IN); }
+    if (r.status === 401) { saveSid(""); saveSynoToken(""); showLogin(); throw new Error(NOT_LOGGED_IN); }
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(t(j.error || r.statusText));
     return j;
@@ -26,8 +36,8 @@
 
   const NOT_LOGGED_IN = t("Nicht angemeldet");
   // DSM-Sicherheitstoken (SynoToken) – nur für DSM-Verwaltungsaufrufe wie den Zertifikatsexport.
-  function synoToken() { try { return sessionStorage.getItem("dsvr_synotoken") || ""; } catch (e) { return ""; } }
-  function saveSynoToken(t) { try { if (t) sessionStorage.setItem("dsvr_synotoken", t); } catch (e) {} }
+  function synoToken() { return store("dsvr_synotoken"); }
+  function saveSynoToken(v, persist) { keep("dsvr_synotoken", v, persist); }
   // Passwort im Anmeldefeld zeigen/verbergen
   function setPwVisible(on) {
     const inp = $("#loginForm [name=passwd]"), btn = $("#pwToggle");
@@ -47,6 +57,8 @@
   setTopH();
   if (window.ResizeObserver) new ResizeObserver(setTopH).observe(topBar); else window.addEventListener("resize", setTopH);
 
+  // Haken „Angemeldet bleiben“ wie beim letzten Mal
+  try { $("#loginForm [name=remember]").checked = localStorage.getItem("dsvr_remember") === "1"; } catch (e) { /* kein Speicher */ }
   function showLogin(msg) { setPwVisible(false); $("#logout").hidden = true; $("#tabs").hidden = true; $$("[data-panel]").forEach((p) => (p.hidden = true)); $("#login").hidden = false; $("#who").textContent = ""; if (msg) $("#loginErr").textContent = msg; }
 
   // Anmelden: Knopf während der Anmeldung gesperrt – mehrfaches Klicken (oder
@@ -68,8 +80,11 @@
   const AUTH_URL = "/webapi/_dsvr/entry.cgi";
   async function login(ev) {
     const f = new FormData(ev.target);
+    const remember = !!f.get("remember");
     const body = new URLSearchParams({ api: "SYNO.API.Auth", version: "6", method: "login", session: "DSVideoRevival", format: "sid", account: f.get("account"), passwd: f.get("passwd") });
     if (f.get("otp_code")) body.set("otp_code", f.get("otp_code"));
+    if (remember) body.set("dsvr_remember", "1");
+    try { localStorage.setItem("dsvr_remember", remember ? "1" : "0"); } catch (e) {}
     $("#loginErr").textContent = "";
     try {
       const j = await (await fetch(AUTH_URL, { method: "POST", body })).json();
@@ -81,8 +96,8 @@
           : t("Anmeldung fehlgeschlagen (Code {0}).", code);
         return;
       }
-      saveSid(j.data.sid);
-      saveSynoToken(j.data.synotoken);
+      saveSid(j.data.sid, remember);
+      saveSynoToken(j.data.synotoken, remember);
       await start();
     } catch (e) { $("#loginErr").textContent = t("Server nicht erreichbar."); }
   }
@@ -90,7 +105,7 @@
   $("#logout").addEventListener("click", async () => {
     const body = new URLSearchParams({ api: "SYNO.API.Auth", version: "6", method: "logout", session: "DSVideoRevival", _sid: sid });
     try { await fetch(AUTH_URL, { method: "POST", body }); } catch (e) { /* trotzdem lokal abmelden */ }
-    saveSid(""); try { sessionStorage.removeItem("dsvr_synotoken"); } catch (e) {}
+    saveSid(""); saveSynoToken("");
     me = null; showLogin(t("Abgemeldet."));
   });
 
@@ -461,13 +476,17 @@
   function fmtRec(r) { const m = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})/.exec(r || ""); return m ? `${m[3]}.${m[2]}.${m[1]} ${m[4]}:${m[5]}` : ""; }
 
   // ---------- Detail ----------
+  // Banner oben (formatfüllend)
+  function setHero(d) {
+    const hero = $("#dHero");
+    hero.style.backgroundImage = d.backdrop ? `url("${d.backdrop}")` : "";
+    hero.classList.toggle("empty", !d.backdrop);
+  }
   async function openDetail(k, id) {
     const d = await api("item?kind=" + k + "&id=" + id + "&client=" + client);
     current = d;
     const m = d.meta && !d.meta.not_found ? d.meta : null;
-    const hero = $("#dHero");
-    hero.style.backgroundImage = d.backdrop ? `url("${d.backdrop}")` : "";
-    hero.classList.toggle("empty", !d.backdrop);
+    setHero(d);
     const p = $("#dPoster"); p.hidden = !d.poster; p.onerror = () => { p.hidden = true; };
     if (d.poster) p.src = d.poster; else p.removeAttribute("src");
     $("#dTitle").textContent = d.title;
@@ -492,7 +511,7 @@
     $("#dEpisodes").innerHTML = ""; $("#dPlay").innerHTML = ""; $("#dFiles").innerHTML = ""; $("#dTech").textContent = "";
     if (d.kind === "tvshow") renderEpisodes(d); else renderFiles(d.files, d.title);
     $("#dAdmin").hidden = !(me && me.admin) || d.kind === "episode";
-    if (me && me.admin) { renderFskSelect(d); renderTitleEdit(d); renderDelete(d); }
+    if (me && me.admin) { renderFskSelect(d); renderTitleEdit(d); renderImageEdit(d); renderDelete(d); }
     $("#assignForm").reset(); // keine Eingabe vom zuvor geöffneten Titel übernehmen
     $("#assignMsg").textContent = m ? t("Aktuell: {0}", [m.imdb_id ? "IMDb " + m.imdb_id : "", m.tmdb_id ? "TMDb " + m.tmdb_id : "", t("Quelle {0}", m.source || "?")].filter(Boolean).join(", ") + (m.locked ? " " + t("(manuell)") : "")) : t("Kein Treffer – IMDb-ID (tt…) eintragen.");
     $("#detail").hidden = false;
@@ -513,6 +532,55 @@
     };
     $("#titleForm").onsubmit = (ev) => { ev.preventDefault(); save($("#dTitleIn").value.trim()); };
     $("#dTitleReset").onclick = () => save("");
+  }
+
+  // Cover und Banner von Hand (gelten auch in den DS-video- und Jellyfin-Apps)
+  function renderImageEdit(d) {
+    const show = () => {
+      for (const [typ, el] of [["poster", "#dImgPoster"], ["backdrop", "#dImgBackdrop"]]) {
+        $(el).style.backgroundImage = d[typ] ? `url("${d[typ]}")` : "";
+        $(`[data-imgreset="${typ}"]`).hidden = !d["custom_" + typ];
+      }
+    };
+    show();
+    $("#dImgMsg").textContent = "";
+    const label = { poster: t("Cover"), backdrop: t("Banner") };
+    const applied = (r, typ, msg) => {
+      d.poster = r.poster; d.backdrop = r.backdrop; show();
+      const p = $("#dPoster"); p.hidden = !d.poster; if (d.poster) p.src = d.poster; else p.removeAttribute("src");
+      setHero(d);
+      if (typ === "poster") { const e = lib.find((x) => x.id === d.id && x.kind === d.kind); if (e) { e.poster = d.poster; renderGrid(); } }
+      $("#dImgMsg").textContent = msg;
+    };
+    const url = (typ) => "image?kind=" + encodeURIComponent(d.kind) + "&id=" + d.id + "&type=" + typ;
+    $$("[data-imgpick]").forEach((b) => { b.onclick = () => $(`[data-imgup="${b.dataset.imgpick}"]`).click(); });
+    $$("[data-imgup]").forEach((inp) => {
+      inp.value = "";
+      inp.onchange = async () => {
+        const f = inp.files && inp.files[0], typ = inp.dataset.imgup;
+        if (!f) return;
+        $("#dImgMsg").textContent = t("Wird hochgeladen…");
+        try {
+          const r = await fetch("/dsvr/api/" + url(typ), { method: "POST", body: f, headers: { "X-DSVR-SID": sid, "Content-Type": f.type || "application/octet-stream" } });
+          if (r.status === 401) { showLogin(); return; }
+          const j = await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j.error || r.statusText);
+          d["custom_" + typ] = true;
+          applied(j, typ, t("{0} gespeichert.", label[typ]));
+        } catch (e) { $("#dImgMsg").textContent = t("Fehler: {0}", t(e.message)); }
+        inp.value = "";
+      };
+    });
+    $$("[data-imgreset]").forEach((b) => {
+      b.onclick = async () => {
+        const typ = b.dataset.imgreset;
+        try {
+          const r = await api(url(typ), { method: "DELETE" });
+          d["custom_" + typ] = false;
+          applied(r, typ, t("{0} zurückgesetzt.", label[typ]));
+        } catch (e) { $("#dImgMsg").textContent = t("Fehler: {0}", t(e.message)); }
+      };
+    });
   }
 
   // Titel löschen (nur Admin): Papierkorb der Freigabe, sonst endgültig.

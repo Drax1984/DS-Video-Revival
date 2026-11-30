@@ -482,7 +482,13 @@ func (h *Handler) imagePath(e entry, typ string) string {
 			if typ != "primary" && typ != "thumb" {
 				return ""
 			}
+			if p := valid(it.CustomPoster); p != "" {
+				return p
+			}
 			if p := valid(it.Poster); p != "" {
+				return p
+			}
+			if p := valid(it.CustomBackdrop); p != "" {
 				return p
 			}
 			if it.Meta != nil {
@@ -504,9 +510,7 @@ func (h *Handler) imagePath(e entry, typ string) string {
 		case "primary":
 			return e.sh.PosterPath()
 		case "backdrop", "thumb":
-			if e.sh.Meta != nil {
-				return valid(e.sh.Meta.Backdrop)
-			}
+			return valid(e.sh.BackdropPath())
 		}
 	}
 	return ""

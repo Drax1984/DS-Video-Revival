@@ -1031,3 +1031,52 @@ func TestWebLoginViaDSM(t *testing.T) {
 		t.Fatalf("keine Ersatzanmeldung nach 402 (%d Anmeldungen bei DSM)", n)
 	}
 }
+
+// DS video für Samsung-TV (Tizen): POST an query.cgi mit „method=Query“
+// (DSM nimmt Methoden ohne Rücksicht auf Groß-/Kleinschreibung an), Herkunft
+// „file://“ der Tizen-App.
+func TestSamsungTVApp(t *testing.T) {
+	ts, _, _ := newTestServer(t, "dsm")
+	form := url.Values{"api": {"SYNO.API.Info"}, "method": {"Query"}, "version": {"1"}, "query": {"SYNO.API.Auth,SYNO.Core.Desktop.Timeout"}}
+	req, _ := http.NewRequest("POST", ts.URL+"/webapi/query.cgi", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "file://")
+	req.Header.Set("User-Agent", "Mozilla/5.0 (SMART-TV; LINUX; Tizen 5.5) AppleWebKit/537.36 (KHTML, like Gecko) 69.0.3497.106/5.5 TV Safari/537.36")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var q map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&q)
+	resp.Body.Close()
+	if q["success"] != true {
+		t.Fatalf("API.Info mit method=Query: %v", q)
+	}
+	if _, ok := q["data"].(map[string]any)["SYNO.API.Auth"]; !ok {
+		t.Fatalf("SYNO.API.Auth fehlt: %v", q)
+	}
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != "file://" {
+		t.Fatalf("CORS für file://: %q", got)
+	}
+	// Anmeldung und Video-Station-Aufruf mit großgeschriebener Methode
+	m := call(t, ts.URL, url.Values{"api": {"SYNO.API.Auth"}, "version": {"6"}, "method": {"Login"}, "account": {"anna"}, "passwd": {"geheim"}, "session": {"VideoStation"}, "format": {"sid"}})
+	sid, _ := m["data"].(map[string]any)["sid"].(string)
+	if sid == "" {
+		t.Fatalf("Login: %v", m)
+	}
+	if m = call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.Info"}, "version": {"1"}, "method": {"Get"}, "_sid": {sid}}); m["success"] != true {
+		t.Fatalf("Info mit method=Get: %v", m)
+	}
+	// Browser-Seiten bekommen keine CORS-Freigabe
+	req, _ = http.NewRequest("POST", ts.URL+"/webapi/query.cgi", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-type", "application/x-www-form-urlencoded")
+	req.Header.Set("Origin", "https://example.org")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Fatal("CORS für fremde Webseite")
+	}
+}

@@ -6,7 +6,7 @@
 
 Synology hat Video Station mit DSM 7.2.2 eingestellt. DS Video Revival ist ein
 eigenständiges DSM-Paket (`.spk`), das sich gegenüber den **unveränderten
-Original-Apps** DS video (iOS/iPadOS, Android, Android TV) wie die frühere
+Original-Apps** DS video (iOS/iPadOS, Android, Android TV, Samsung-TV) wie die frühere
 Video Station verhält: gleiche Adresse wie DSM, ohne Portangabe, mit
 Anmeldung über das DSM-Konto.
 
@@ -102,7 +102,8 @@ das Paket startet nach dem Update wieder von selbst, die Apps verbinden sich wie
 
 | Version | Datum | |
 |---|---|---|
-| **0.6.9** | 29.11.2026 | TV-Mediatheken (ARD, ZDF, arte u.a. abonnieren, auch Livestreams), Übernahme aus Video Station, Fortsetzen in DS video für Android TV, Wiedergabe bricht nicht mehr ab |
+| **0.7.0** | 30.11.2026 | DS video für Samsung-TV (Tizen), Cover und Banner von Hand, „Angemeldet bleiben“, Fortsetzen bei „Nein“ korrigiert |
+| 0.6.9 | 29.11.2026 | TV-Mediatheken (ARD, ZDF, arte u.a. abonnieren, auch Livestreams), Übernahme aus Video Station, Fortsetzen in DS video für Android TV, Wiedergabe bricht nicht mehr ab |
 | 0.6.8 | 24.11.2026 | Weboberfläche von unterwegs (auch QuickConnect), DS video wieder schnell wie in 0.6.6 (4K), Android: Downloads, Menü, externer Player (VLC) |
 | 0.6.7 | 21.11.2026 | App „Jellyfin“: 4K/HEVC auf dem iPhone, Downloads (auch von unterwegs), Android-Anbindung; weniger Last auf der NAS, schnellere Anmeldung |
 | 0.6.6 | 19.11.2026 | Jellyfin-Apps (Schnittstelle und Mediathek für die App „Jellyfin“), Oberfläche Deutsch/Englisch, Port einstellbar mit Neustart |
@@ -117,6 +118,7 @@ das Paket startet nach dem Update wieder von selbst, die Apps verbinden sich wie
 | DS video iOS/iPadOS | ✔ Anmeldung, Bibliothek, Wiedergabe, Offline-Download |
 | DS video Android TV | ✔ Anmeldung, Bibliothek, Wiedergabe |
 | DS video Android (Smartphone) | ✔ Anmeldung, Bibliothek, Wiedergabe, Offline-Download |
+| DS video Samsung-TV (Tizen, App 10.7.0) | ✔ Anmeldung, Bibliothek, Wiedergabe (neu in 0.7.0) |
 | DS video Apple TV / Fire TV | Rückmeldungen willkommen |
 | Jellyfin-Apps (Infuse, Swiftfin, Jellyfin für Android TV, Findroid, Streamyfin) | neu in 0.6.6 – Rückmeldungen willkommen ([docs/jellyfin.md](docs/jellyfin.md)) |
 | App „Jellyfin“ (iPhone) | ✔ Anmeldung lokal und extern, Mediathek, Wiedergabe, Downloads |

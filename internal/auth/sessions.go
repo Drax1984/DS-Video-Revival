@@ -34,10 +34,23 @@ type Session struct {
 	// Key: Speicherschlüssel (SHA-256 der sid) – nur zur Laufzeit, kennzeichnet
 	// die Verbindung (Benutzerrechte → Verbindungen).
 	Key string `json:"-"`
+	// Remember: Weboberfläche mit „Angemeldet bleiben“ (gilt RememberTTL lang
+	// seit der letzten Nutzung, DSM-Sitzung wird wach gehalten).
+	Remember bool `json:"remember,omitempty"`
 }
 
 // SessionTTL: DSM-Standard laut File Station API Guide ("expires after 7 days").
 const SessionTTL = 7 * 24 * time.Hour
+
+// RememberTTL: „Angemeldet bleiben“ – 30 Tage seit der letzten Nutzung.
+const RememberTTL = 30 * 24 * time.Hour
+
+func (sess *Session) ttl() time.Duration {
+	if sess.Remember {
+		return RememberTTL
+	}
+	return SessionTTL
+}
 
 // Store keeps sessions; persisted keyed by SHA-256(sid) so that a leaked
 // file does not contain usable sids.
@@ -86,7 +99,7 @@ func (s *Store) Get(sid string) (Session, bool) {
 	if !ok || !sess.Revoked.IsZero() {
 		return Session{}, false
 	}
-	if time.Since(sess.LastSeen) > SessionTTL {
+	if time.Since(sess.LastSeen) > sess.ttl() {
 		delete(s.m, key)
 		s.saveLocked()
 		return Session{}, false
@@ -95,6 +108,27 @@ func (s *Store) Get(sid string) (Session, bool) {
 	out := *sess
 	out.Key = key
 	return out, true
+}
+
+// Peek: Sitzung lesen, ohne sie als genutzt zu zählen (LastSeen bleibt).
+func (s *Store) Peek(sid string) (Session, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sess, ok := s.m[HashSID(sid)]
+	if !ok || !sess.Revoked.IsZero() || time.Since(sess.LastSeen) > sess.ttl() {
+		return Session{}, false
+	}
+	return *sess, true
+}
+
+// SetRemember: Sitzung mit „Angemeldet bleiben“ kennzeichnen.
+func (s *Store) SetRemember(sid string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if sess, ok := s.m[HashSID(sid)]; ok {
+		sess.Remember = true
+		s.saveLocked()
+	}
 }
 
 // IsRevoked: sid wurde vom Administrator getrennt.
@@ -125,7 +159,7 @@ func (s *Store) Alive(key string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sess, ok := s.m[key]
-	return ok && sess.Revoked.IsZero() && time.Since(sess.LastSeen) <= SessionTTL
+	return ok && sess.Revoked.IsZero() && time.Since(sess.LastSeen) <= sess.ttl()
 }
 
 // MarkValidated records a successful upstream validation.
@@ -164,7 +198,7 @@ func (s *Store) Count() int {
 
 func (s *Store) gc() {
 	for k, v := range s.m {
-		if time.Since(v.LastSeen) > SessionTTL {
+		if time.Since(v.LastSeen) > v.ttl() {
 			delete(s.m, k)
 		}
 	}

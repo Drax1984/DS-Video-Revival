@@ -105,6 +105,12 @@ func folderListing(c *Ctx, v2 bool) {
 	switch {
 	case ok && inAny(dir, roots):
 		// Alle Medien im Ordner samt Unterordnern, ohne Unterordner-Objekte.
+		// DS video für Samsung-TV verwirft Dateiobjekte mit dem Typ der
+		// Bibliothek („No videos available“, Mitschnitt 10.7.0). Die
+		// Android-Apps unterscheiden nur „folder“ und nehmen für Dateien den
+		// Bibliothekstyp der Anfrage – das spricht für „file“ beim Original
+		// (Versuch, nicht belegt; nur für die Samsung-App).
+		samsung := isSamsungTV(c.Req.HTTP)
 		shows := map[int]string{}
 		for _, e := range c.Lib.FilesUnder(dir) {
 			title := folderItemTitle(c, e.Item, shows)
@@ -115,6 +121,8 @@ func folderListing(c *Ctx, v2 bool) {
 				"additional": map[string]any{"metadata": meta}}
 			if v2 {
 				o["path"], o["sharepath"] = e.File.Path, sharePath(e.File.Path)
+			} else if samsung {
+				o["type"] = "file"
 			}
 			files = append(files, o)
 			fileTitles = append(fileTitles, library.SortTitle(title)+"\x00"+filepath.Base(e.File.Path))

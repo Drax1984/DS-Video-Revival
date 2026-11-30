@@ -1,9 +1,11 @@
 package vs
 
 import (
+	"log"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -37,7 +39,10 @@ func init() {
 			"list":    {showList("tvshow"), StBelegt, "App-Modell Video2ListVo.tvshow"},
 			"getinfo": {showGet("tvshow"), StBelegt, "App: getinfo mit summary/backdrop_mtime/poster_mtime"},
 		},
-		"SYNO.VideoStation.TVShow": {"list": {showList("tvshows"), StBelegt, "App-Modell VideoListV2Vo.tvshows"}},
+		"SYNO.VideoStation.TVShow": {
+			"list":    {showList("tvshows"), StBelegt, "App-Modell VideoListV2Vo.tvshows"},
+			"getinfo": {showGet("tvshows"), StTeilbelegt, "DS video für Samsung-TV: getinfo&id=&additional=[\"summary\"] beim Öffnen einer Serie"},
+		},
 		"SYNO.VideoStation2.TVShowEpisode": {
 			"list":    {episodeList("episode"), StBelegt, "App-Modell Video2ListVo.episode"},
 			"getinfo": {itemGet("episode", "episode"), StBelegt, "App-Modell Video2ListVo.episode"},
@@ -293,7 +298,10 @@ func serveImage(c *Ctx, backdrop bool) {
 	var path string
 	if it, ok := c.Lib.Item(id); ok && c.Req.Str("type") != "tvshow" {
 		if backdrop {
-			if path = findBackdrop(c, it); path == "" {
+			// Hochgeladenes Banner vor Bildern neben der Datei (wie beim Plakat).
+			if it.CustomBackdrop != "" && library.ValidImage(it.CustomBackdrop) {
+				path = it.AppBackdropPath()
+			} else if path = findBackdrop(c, it); path == "" {
 				path = it.BackdropPath()
 			}
 		} else {
@@ -308,11 +316,27 @@ func serveImage(c *Ctx, backdrop bool) {
 		}
 	} else if sh, ok := c.Lib.Show(id); ok {
 		path = showImage(sh, backdrop)
+		if backdrop {
+			path = sh.AppBackdropPath()
+		}
 	}
 	if path == "" {
 		c.S.Rec.Record(c.Req.API, c.Req.Version, c.Req.Method, "kein Bild vorhanden (Parameter prüfen)", paramKeys(c.Req.Params))
+		if c.S.LogCalls {
+			log.Printf("vs: kein %s für id %d (type %q)", map[bool]string{true: "Banner", false: "Plakat"}[backdrop], id, c.Req.Str("type"))
+		}
 	}
 	if path == "" {
+		if isSamsungTV(c.Req.HTTP) {
+			// DS video für Samsung-TV lädt die Bilder nacheinander und hört
+			// beim ersten Fehler auf – alle weiteren Titel blieben ohne Bild.
+			img := placeholderPoster()
+			c.W.Header().Set("Content-Type", "image/jpeg")
+			c.W.Header().Set("Content-Length", strconv.Itoa(len(img)))
+			c.W.Header().Set("Cache-Control", "no-cache")
+			_, _ = c.W.Write(img)
+			return
+		}
 		http.NotFound(c.W, c.Req.HTTP)
 		return
 	}
