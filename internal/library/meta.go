@@ -55,8 +55,14 @@ func (ix *Index) MetaTargets(retryNotFound time.Duration) []MetaTarget {
 		}
 		return m.NotFound && !m.Locked && time.Since(time.Unix(m.Fetched, 0)) > retryNotFound
 	}
+	// Serien nur aus Sendern (Senderlisten, Livestreams): keine Suche, sonst
+	// kämen fremde Plakate und Inhalte.
+	liveShow := ix.liveShowsLocked()
 	var out []MetaTarget
 	for _, s := range ix.data.Shows {
+		if liveShow[s.ID] {
+			continue
+		}
 		if need(s.Meta) {
 			out = append(out, MetaTarget{Kind: "show", ID: s.ID, Title: s.Title, Meta: s.Meta})
 		}
@@ -188,8 +194,11 @@ func (sh Show) BackdropPath() string {
 	if sh.CustomBackdrop != "" && ValidImage(sh.CustomBackdrop) {
 		return sh.CustomBackdrop
 	}
-	if sh.Meta != nil {
+	if sh.Meta != nil && sh.Meta.Backdrop != "" {
 		return sh.Meta.Backdrop
+	}
+	if sh.ChannelBackdrop != "" && ValidImage(sh.ChannelBackdrop) {
+		return sh.ChannelBackdrop
 	}
 	return ""
 }

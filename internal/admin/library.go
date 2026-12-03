@@ -186,8 +186,8 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			}
 		}
 		for _, sh := range shows {
-			e := libEntry{ID: sh.ID, Kind: "tvshow", Title: sh.Title, Added: sh.AddedAt, Episodes: count[sh.ID], Year: metaYear(sh.Meta, 0)}
-			entryFromMeta(&e, sh.Meta)
+			e := libEntry{ID: sh.ID, Kind: "tvshow", Title: sh.Title, Added: sh.AddedAt, Episodes: count[sh.ID], Year: metaYear(sh.Info(), 0)}
+			entryFromMeta(&e, sh.Info())
 			e.Title = sh.DisplayTitle()
 			e.Poster = imgURL("tvshow", sh.ID, "poster", sh.PosterPath())
 			e.MyRating = mine[ratingKey("tvshow", sh.ID)]
@@ -200,9 +200,9 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		}
 		items, _ := h.lib(sess).Items(library.Query{Kind: kind, LibraryID: libID})
 		for _, it := range items {
-			e := libEntry{ID: it.ID, Kind: it.Kind, Title: it.Title, Year: metaYear(it.Meta, it.Year), Added: it.AddedAt,
+			e := libEntry{ID: it.ID, Kind: it.Kind, Title: it.Title, Year: metaYear(it.Info(), it.Year), Added: it.AddedAt,
 				Channel: it.Channel, Recorded: it.Recorded}
-			entryFromMeta(&e, it.Meta)
+			entryFromMeta(&e, it.Info())
 			e.Title = it.DisplayTitle()
 			e.Poster = imgURL(it.Kind, it.ID, "poster", it.PosterPath())
 			e.MyRating = mine[ratingKey(it.Kind, it.ID)]
@@ -353,12 +353,13 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 			http.NotFound(w, r)
 			return
 		}
-		newest := sh.LibraryID == config.MediathekLibraryID // Mediathek: neueste Sendung oben
+		newest := sh.LibraryID == config.MediathekLibraryID // Mediathek: neueste Staffel oben, Folgen ab 1
 		q := library.Query{Kind: "episode", ShowID: id}
 		if newest {
-			q.SortBy, q.Desc = "added", true // Sendezeit
+			q.SortBy = "season_desc"
 		}
 		eps, _ := h.lib(sess).Items(q)
+		isList := len(eps) > 0 && h.S.Lib.NoNumber(eps[0]) // Senderliste, Livestream: Sender statt Folgen
 		type ep struct {
 			ID       int        `json:"id"`
 			Season   int        `json:"season"`
@@ -372,17 +373,18 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 		var list []ep
 		for _, e := range eps {
 			x := ep{ID: e.ID, Season: e.Season, Episode: e.Episode, Title: e.EpisodeTitle(), Files: h.fileInfos(e, sess.Account, caps)}
-			if e.Meta != nil && !e.Meta.NotFound {
-				x.Summary, x.Released = e.Meta.Summary, e.Meta.Released
-				x.Still = imgURL("episode", e.ID, "backdrop", e.Meta.Backdrop)
+			if m := e.Info(); m != nil && !m.NotFound { // mit Angaben von Hand
+				x.Summary, x.Released = m.Summary, m.Released
+				x.Still = imgURL("episode", e.ID, "backdrop", m.Backdrop)
 			}
 			list = append(list, x)
 		}
 		p, bd := sh.PosterPath(), sh.BackdropPath()
 		fsk, fskManual := h.S.Lib.EffectiveFSK("tvshow", sh.ID)
-		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "custom_poster": sh.CustomPoster != "", "custom_backdrop": sh.CustomBackdrop != "", "meta": sh.Meta, "fsk": fsk, "fsk_manual": fskManual,
+		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "custom_poster": sh.CustomPoster != "", "custom_backdrop": sh.CustomBackdrop != "", "meta": sh.Info(), "fsk": fsk, "fsk_manual": fskManual,
+			"auto": sh.AutoInfo(), "edit": sh.Edit,
 			"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey("tvshow", sh.ID)],
-			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest})
+			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest, "list": isList})
 		return
 	}
 	it, ok := h.lib(sess).Item(id)
@@ -391,8 +393,16 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 		return
 	}
 	fsk, fskManual := h.S.Lib.EffectiveFSK(it.Kind, it.ID)
-	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": it.DisplayTitle(), "custom_title": it.CustomTitle, "custom_poster": it.CustomPoster != "", "custom_backdrop": it.CustomBackdrop != "", "year": metaYear(it.Meta, it.Year),
-		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Meta, "fsk": fsk, "fsk_manual": fskManual,
+	title, show := it.DisplayTitle(), ""
+	if it.Kind == "episode" {
+		title = it.EpisodeTitle()
+		if sh, ok := h.S.Lib.Show(it.ShowID); ok {
+			show = sh.DisplayTitle()
+		}
+	}
+	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": title, "show": show, "season": it.Season, "episode": it.Episode, "custom_title": it.CustomTitle, "custom_poster": it.CustomPoster != "", "custom_backdrop": it.CustomBackdrop != "", "year": metaYear(it.Info(), it.Year),
+		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Info(), "fsk": fsk, "fsk_manual": fskManual, "auto": it.AutoInfo(), "edit": it.Edit,
+		"show_id":   it.ShowID,
 		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0 && !h.remoteItem(it), "recycle": recycleAvailable(h.firstFilePath(it)),
 		"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey(it.Kind, it.ID)],
 		"poster":    imgURL(it.Kind, it.ID, "poster", it.PosterPath()), "backdrop": imgURL(it.Kind, it.ID, "backdrop", it.BackdropPath()),
@@ -432,6 +442,23 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 	caps := stream.CapsBrowser
 	if req.Client == "apple" {
 		caps = stream.CapsApple
+	}
+	if vs.LiveListEntry(f) { // Senderliste ohne HLS (z.B. Sat-Receiver): Live-HLS
+		if h.S.HLS == nil {
+			http.Error(w, stream.ErrNoFFmpeg.Error(), http.StatusServiceUnavailable)
+			return
+		}
+		p := f.Probe
+		d := stream.LiveDecision(p, caps)
+		j, err := h.S.HLS.StartLive(sess.Account, f.Source(), d, stream.LiveAudio(p, -1))
+		if err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			writeJSON(w, map[string]any{"error": err.Error()})
+			return
+		}
+		h.S.Conns().Play(sess.Key, j.ID, h.playTitle(sess, f))
+		writeJSON(w, map[string]any{"mode": d.Mode, "reason": d.Reason, "token": j.ID, "url": vs.HLSPrefix(r, j.ID) + "index.m3u8", "offset": 0})
+		return
 	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) {
 		f.Probe = library.ProbeFile(h.S.FFprobe, f)

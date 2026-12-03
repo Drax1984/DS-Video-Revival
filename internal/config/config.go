@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -62,7 +65,63 @@ type MediathekAbo struct {
 	MinMinutes int `json:"min_minutes,omitempty"`
 	// MaxDays: nur Sendungen der letzten Tage (0 = alles Verfügbare).
 	MaxDays int `json:"max_days,omitempty"`
+	// Playlist: hochgeladene Senderliste (M3U/M3U8, Dateiname im Datenordner
+	// „playlists“) statt einer Sendung aus MediathekViewWeb. Topic ist dann
+	// der Name der Datei, Channel/MinMinutes/MaxDays gelten nicht.
+	Playlist string `json:"playlist,omitempty"`
+	// Weboberfläche des Enigma2-Receivers (OpenWebif) für Programm und
+	// Picons der Sender einer Senderliste: Rechner (leer = aus den
+	// Stream-Adressen), Port (0 = 80), Anmeldung (optional).
+	ReceiverHost string `json:"receiver_host,omitempty"`
+	ReceiverPort int    `json:"receiver_port,omitempty"`
+	ReceiverUser string `json:"receiver_user,omitempty"`
+	ReceiverPass string `json:"receiver_pass,omitempty"`
+	// Receiver: alte Angabe als Adresse (Testpaket 0.7.0-0015) – wird beim
+	// Laden in die Felder übernommen.
+	Receiver string `json:"receiver,omitempty"`
 }
+
+// ReceiverBase: Adresse von OpenWebif (ohne „/“ am Ende); streamHost: Rechner
+// aus der Stream-Adresse, wenn keiner angegeben ist ("" = keine).
+func (a MediathekAbo) ReceiverBase(streamHost string) string {
+	host := strings.TrimSpace(a.ReceiverHost)
+	if host == "" {
+		host = streamHost
+	}
+	if host == "" {
+		return ""
+	}
+	if strings.Contains(host, ":") && !strings.HasPrefix(host, "[") { // IPv6
+		host = "[" + host + "]"
+	}
+	if a.ReceiverPort > 0 && a.ReceiverPort != 80 {
+		host += ":" + strconv.Itoa(a.ReceiverPort)
+	}
+	u := url.URL{Scheme: "http", Host: host}
+	if a.ReceiverUser != "" {
+		u.User = url.UserPassword(a.ReceiverUser, a.ReceiverPass)
+	}
+	return u.String()
+}
+
+// migrateReceiver übernimmt die alte Adresse in die Felder.
+func (a *MediathekAbo) migrateReceiver() {
+	if a.Receiver == "" {
+		return
+	}
+	if u, err := url.Parse(a.Receiver); err == nil && u.Host != "" {
+		a.ReceiverHost = u.Hostname()
+		a.ReceiverPort, _ = strconv.Atoi(u.Port())
+		if u.User != nil {
+			a.ReceiverUser = u.User.Username()
+			a.ReceiverPass, _ = u.User.Password()
+		}
+	}
+	a.Receiver = ""
+}
+
+// PlaylistNameRe: gültige Dateinamen hochgeladener Senderlisten.
+var PlaylistNameRe = regexp.MustCompile(`^[A-Za-z0-9_-]+\.m3u8?$`)
 
 // ShowName: Name der Serie in der Bibliothek.
 func (a MediathekAbo) ShowName() string {
@@ -208,6 +267,9 @@ func Load(path string) (Config, error) {
 	if err := json.Unmarshal(b, &c); err != nil {
 		return c, err
 	}
+	for i := range c.Mediathek.Abos {
+		c.Mediathek.Abos[i].migrateReceiver()
+	}
 	return c, c.Validate()
 }
 
@@ -277,6 +339,12 @@ func (c Config) Validate() error {
 		}
 		if a.MinMinutes < 0 || a.MaxDays < 0 {
 			return errors.New("Mediathek: Mindestlänge/Zeitraum ungültig")
+		}
+		if a.Playlist != "" && !PlaylistNameRe.MatchString(a.Playlist) {
+			return errors.New("Mediathek: Senderliste ungültig")
+		}
+		if a.ReceiverPort < 0 || a.ReceiverPort > 65535 || strings.ContainsAny(a.ReceiverHost, "/@? ") {
+			return errors.New("Mediathek: Receiver-Weboberfläche ungültig (Rechner z.B. 192.168.178.20, Port 1–65535)")
 		}
 	}
 	switch c.Mediathek.Quality {

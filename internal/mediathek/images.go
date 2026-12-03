@@ -7,6 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"image"
+	_ "image/gif"
+	_ "image/jpeg"
+	_ "image/png"
 	"io"
 	"log"
 	"net"
@@ -20,7 +24,9 @@ import (
 	"strings"
 	"time"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
+	"dsvideorevival/internal/stream"
 )
 
 // Vorschaubilder der Folgen: MediathekViewWeb liefert keine Bilder, die
@@ -58,7 +64,30 @@ func (m *Manager) Images(ctx context.Context) {
 		}
 	}
 	if m.Cfg().Mediathek.Enabled {
-		// Serien ohne Plakat aus den Metadaten: Bild des Senders
+		var logos, stills []library.MediathekImage
+		// Senderlogos: nach einer Stunde erneut (Run prüft alle 30 Minuten);
+		// nach dem Start und nach „Jetzt aktualisieren“ sofort (z.B. nach
+		// einem Update)
+		listRetry := time.Hour
+		m.mu.Lock()
+		if !m.logosTried || m.logosNow {
+			listRetry = 0
+		}
+		m.logosTried, m.logosNow = true, false
+		m.mu.Unlock()
+		for _, t := range m.Lib.MediathekImageTargets(imageRetry, listRetry) {
+			if t.List {
+				logos = append(logos, t)
+			} else {
+				stills = append(stills, t)
+			}
+		}
+		// 1. Senderlogos der Senderlisten (klein, schnell – zuerst)
+		if len(logos) > 0 {
+			m.listLogos(ctx, logos)
+		}
+		m.listPosters(ctx) // Plakat der Senderlisten aus den Logos
+		// 2. Serien ohne Plakat aus den Metadaten: Bild des Senders
 		for i, t := range m.Lib.MediathekShowTargets(imageRetry) {
 			if ctx.Err() != nil || !m.Cfg().Mediathek.Enabled {
 				break
@@ -73,8 +102,9 @@ func (m *Manager) Images(ctx context.Context) {
 			}
 			m.Lib.SetShowChannelPoster(t.ShowID, p)
 		}
+		// 3. Vorschaubilder der Folgen von den Sendungsseiten
 		res := map[int]string{}
-		for i, t := range m.Lib.MediathekImageTargets(imageRetry) {
+		for i, t := range stills {
 			if ctx.Err() != nil || !m.Cfg().Mediathek.Enabled {
 				break
 			}
@@ -105,6 +135,141 @@ func (m *Manager) Images(ctx context.Context) {
 	}
 }
 
+// listLogos lädt die Logos der Senderlisten. Je Sender werden die Adressen
+// der Reihe nach versucht: tvg-logo aus der Liste, Picon des Receivers, erst
+// dann Logos nach dem Namen (tv-logos, iptv-org – die Senderdatenbank wird
+// nur dafür geladen). Antwortet ein Rechner nicht (z.B. Receiver ohne
+// Weboberfläche auf Port 80), wird er für den Rest des Durchlaufs
+// übersprungen.
+func (m *Manager) listLogos(ctx context.Context, targets []library.MediathekImage) {
+	dead := map[string]error{}
+	abos := map[string]config.MediathekAbo{}
+	for _, a := range m.Cfg().Mediathek.Abos {
+		abos[a.ID] = a
+	}
+	type stat struct {
+		ok, fail          int
+		own, picon, named int
+		err               string
+	}
+	stats := map[string]*stat{}
+	res := map[int]string{}
+	var ix *logoIndex
+	ixErr, ixLoaded := "", false
+	index := func() *logoIndex { // Senderdatenbank, erst bei Bedarf
+		if !ixLoaded {
+			ix, ixLoaded = m.logos(ctx), true
+			m.logoMu.Lock()
+			ixErr = m.logoIdxErr
+			m.logoMu.Unlock()
+		}
+		return ix
+	}
+	for i, t := range targets {
+		if ctx.Err() != nil || !m.Cfg().Mediathek.Enabled {
+			break
+		}
+		if i > 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+		st := stats[t.Abo]
+		if st == nil {
+			st = &stat{}
+			stats[t.Abo] = st
+		}
+		own, picon := listLogoURLs(t, receiverBase(abos[t.Abo], t.URL))
+		if t.Logo != "" {
+			st.own++
+		}
+		if picon {
+			st.picon++
+		}
+		var p string
+		var err error
+		if len(own) > 0 {
+			p, err = m.fetchLogo(ctx, t, own, dead)
+		}
+		if p == "" {
+			named := namedLogoURLs(index(), t.Title)
+			switch {
+			case len(named) > 0:
+				st.named++
+				p, err = m.fetchLogo(ctx, t, named, dead)
+			case err != nil: // Fehler der Liste/des Receivers zeigen
+			case ix == nil:
+				err = fmt.Errorf("Logo-Datenbank nicht geladen (%s)", map[bool]string{true: "noch nicht versucht", false: ixErr}[ixErr == ""])
+			case ixErr != "":
+				err = fmt.Errorf("kein Logo zum Namen „%s“ – Logo-Datenbank unvollständig (%s)", t.Title, ixErr)
+			default:
+				err = fmt.Errorf("kein Logo zum Namen „%s“", t.Title)
+			}
+		}
+		if p == "" {
+			st.fail++
+			st.err = stream.HideCredentials(err.Error())
+		} else {
+			st.ok++
+		}
+		res[t.FileID] = p
+		if len(res) >= 10 { // Zwischenstand: Logos erscheinen nach und nach
+			m.Lib.SetMediathekImages(res)
+			res = map[int]string{}
+		}
+	}
+	m.Lib.SetMediathekImages(res)
+	m.mu.Lock()
+	if m.logoErr == nil {
+		m.logoErr = map[string]string{}
+	}
+	for abo, st := range stats {
+		log.Printf("mediathek: Senderlogos für Abo %s: %d geladen, %d ohne Logo%s – Quellen: %d mit Logo in der Liste, %d mit Picon-Adresse des Receivers, %d mit Logo nach dem Namen%s",
+			abo, st.ok, st.fail, map[bool]string{true: " (zuletzt: " + st.err + ")", false: ""}[st.err != ""], st.own, st.picon, st.named,
+			map[bool]string{true: " (Senderdatenbank nicht geladen)", false: ""}[ixLoaded && ix == nil])
+		if st.fail > 0 {
+			m.logoErr[abo] = st.err
+		} else {
+			delete(m.logoErr, abo)
+		}
+	}
+	m.mu.Unlock()
+}
+
+// fetchLogo: erstes ladbares Logo eines Senders (siehe listLogos).
+func (m *Manager) fetchLogo(ctx context.Context, t library.MediathekImage, cands []string, dead map[string]error) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	err := errors.New("kein Logo gefunden")
+	for _, u := range cands {
+		pu, perr := url.Parse(u)
+		if perr != nil {
+			continue
+		}
+		if e, ok := dead[pu.Host]; ok {
+			err = e
+			continue
+		}
+		// Die Liste hat der Administrator hochgeladen: Picons vom Receiver im
+		// Heimnetz sind erlaubt.
+		img, derr := m.fetch(ctx, u, imageAccept, maxImage, true, true)
+		if derr != nil {
+			err = fmt.Errorf("%s: %w", pu.Host, derr)
+			var ue *url.Error
+			if errors.As(derr, &ue) { // keine Antwort (nicht: HTTP-Fehler wie 404)
+				dead[pu.Host] = fmt.Errorf("%s nicht erreichbar", pu.Hostname())
+				log.Printf("mediathek: %s antwortet nicht (%v) – Logos von dort übersprungen", pu.Hostname(), stream.HideCredentials(derr.Error()))
+			}
+			continue
+		}
+		// tv-logos sind für dunklen Hintergrund gemacht (auch über jsDelivr)
+		p, serr := m.storeImage(ctx, img, filepath.Join(m.ImageDir, t.Name), logoFilter(img, strings.Contains(u, "/tv-logo/tv-logos")))
+		if serr == nil {
+			return p, nil
+		}
+		err = serr
+	}
+	return "", err
+}
+
 // cleanImages löscht Bilder von Sendungen, die es nicht mehr gibt.
 func (m *Manager) cleanImages() {
 	used := m.Lib.MediathekImageFiles()
@@ -121,6 +286,10 @@ func (m *Manager) cleanImages() {
 func (m *Manager) fetchImage(ctx context.Context, t library.MediathekImage) (string, error) {
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
+	if t.List { // Senderliste (sonst listLogos)
+		own, _ := listLogoURLs(t, receiverBase(m.aboByID(t.Abo), t.URL))
+		return m.fetchLogo(ctx, t, append(own, namedLogoURLs(m.logos(ctx), t.Title)...), map[string]error{})
+	}
 	page, err := m.download(ctx, t.Website, htmlAccept, maxPage, false)
 	if err != nil {
 		return "", err
@@ -144,6 +313,41 @@ const (
 	posterFilter = "split[a][b];[a]scale=600:900:force_original_aspect_ratio=increase,crop=600:900,boxblur=20:3[bg];" +
 		"[b]scale=600:900:force_original_aspect_ratio=decrease:force_divisible_by=2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2"
 )
+
+// logoFilter: Senderlogo (oft PNG mit Transparenz) mittig auf einem
+// 16:9-Bild – dunkel, bei dunklen Logos (schwarze Schrift) hell.
+func logoFilter(b []byte, forDark bool) string {
+	bg := "0x1f2630"
+	if !forDark && logoDark(b) {
+		bg = "0xe9ecef"
+	}
+	return "scale=640:300:force_original_aspect_ratio=decrease,format=rgba[fg];color=c=" + bg +
+		":s=960x540,format=rgba[bg];[bg][fg]overlay=(W-w)/2:(H-h)/2:shortest=1,format=yuvj420p"
+}
+
+// logoDark: sichtbare Bildpunkte überwiegend dunkel (PNG/JPEG/GIF)?
+func logoDark(b []byte) bool {
+	img, _, err := image.Decode(bytes.NewReader(b))
+	if err != nil {
+		return false
+	}
+	r := img.Bounds()
+	step := max(1, max(r.Dx(), r.Dy())/200)
+	var sum, n float64
+	for y := r.Min.Y; y < r.Max.Y; y += step {
+		for x := r.Min.X; x < r.Max.X; x += step {
+			cr, cg, cb, ca := img.At(x, y).RGBA()
+			if ca < 0x8000 { // durchsichtig
+				continue
+			}
+			// Helligkeit der ungefärbten Farbe (RGBA ist vormultipliziert)
+			a := float64(ca)
+			sum += (0.2126*float64(cr) + 0.7152*float64(cg) + 0.0722*float64(cb)) / a
+			n++
+		}
+	}
+	return n > 0 && sum/n < 0.25
+}
 
 // fetchShowPoster: Bild der Serienseite (über die Brotkrumen der
 // Sendungsseite, z.B. ZDF), sonst das Vorschaubild der neuesten Folge.
@@ -263,17 +467,28 @@ func findType(v any, typ string) []map[string]any {
 // download: GET mit Größengrenze; strict = zu groß ist ein Fehler (Bilder),
 // sonst wird abgeschnitten (Seiten: das Bild steht im Kopf).
 func (m *Manager) download(ctx context.Context, raw, accept string, limit int64, strict bool) ([]byte, error) {
+	return m.fetch(ctx, raw, accept, limit, strict, false)
+}
+
+// fetch wie download; private: Adressen im Heimnetz erlaubt (Senderliste).
+func (m *Manager) fetch(ctx context.Context, raw, accept string, limit int64, strict, private bool) ([]byte, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" {
 		return nil, fmt.Errorf("ungültige Adresse")
 	}
-	if err := m.publicHost(ctx, u); err != nil {
-		return nil, err
+	if !private {
+		if err := m.publicHost(ctx, u); err != nil {
+			return nil, err
+		}
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	req.Header.Set("User-Agent", m.Client.UserAgent)
 	req.Header.Set("Accept", accept)
-	resp, err := m.imageHTTP().Do(req)
+	client := m.imageHTTP()
+	if private {
+		client = &http.Client{Timeout: 8 * time.Second} // Logos sind klein
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
 	}

@@ -148,7 +148,7 @@ func (h *Handler) tree(w http.ResponseWriter, r *http.Request, sess auth.Session
 				tf.Title = it.DisplayTitle()
 				if it.Kind == "tv_record" && it.Channel != "" {
 					tf.Sub = it.Channel
-				} else if y := metaYear(it.Meta, it.Year); y > 0 {
+				} else if y := metaYear(it.Info(), it.Year); y > 0 {
 					tf.Sub = strconv.Itoa(y)
 				}
 				if _, have := posters[key]; !have {

@@ -18,7 +18,7 @@ main{max-width:1280px;margin:0 auto;padding:16px}
 h2{margin:0 0 10px;font-size:18px}h3{margin:20px 0 8px;font-size:15px}h4{margin:12px 0 6px;font-size:14px}
 .muted{color:var(--muted)}.err{color:var(--bad);min-height:1.2em}
 label{display:block;margin:8px 0}label input,label select{display:block;margin-top:4px;width:100%;max-width:520px}
-input,select{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);max-width:100%}
+input,select,textarea{font:inherit;padding:7px 9px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);max-width:100%}
 .num{width:6em!important;display:inline-block!important}.mid{max-width:180px!important}
 .check{display:flex;gap:8px;align-items:flex-start}.check input{width:auto;display:inline;margin-top:4px}
 button{font:inherit;padding:7px 14px;border-radius:7px;border:1px solid var(--accent);background:var(--accent);color:var(--accent-fg);cursor:pointer}
@@ -116,6 +116,9 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .ep p.es{color:var(--fg);opacity:.85;line-height:1.45}.ep p.etech{font-size:12.5px}
 .ep button{flex:0 0 auto;padding:5px 12px}
 .adminbox{margin-top:18px;border-top:1px dashed var(--line);padding-top:6px}
+.editform{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}.editform label{display:flex;flex-direction:column;gap:4px}
+.editform .grow{flex:1 1 260px}.editform .full{flex:1 1 100%}.editform textarea{width:100%;box-sizing:border-box;resize:vertical;line-height:1.45}.editform .full input{max-width:none}
+.ep .epedit{padding:5px 9px;margin-right:6px}.backshow{cursor:pointer}
 .imgedit{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .imgslot{display:flex;flex-direction:column;gap:8px;max-width:100%}
 .imgprev{background:var(--poster) center/cover no-repeat;border:1px solid var(--line);border-radius:6px}
@@ -240,10 +243,11 @@ input.num{width:80px}
 /* Übernahme aus Video Station */
 #vsiPath{width:min(560px,100%)}
 #vsiReport .paths{margin:4px 0 8px;padding-left:18px;font-size:13px}
-#vsiReport .ok{color:var(--ok)}
+#vsiReport .ok,.mtabo .ok{color:var(--ok)}
 /* TV-Mediatheken */
 .mtabo{border:1px solid var(--line);border-radius:10px;padding:10px 14px;margin:8px 0}
 .mtabo .row label{margin-right:6px}
+.mtabo .rcvhead{margin:10px 0 2px}.mtabo [data-rcvres]{margin:6px 0 0}
 .mthits{width:100%;border-collapse:collapse;margin-top:8px}
 .mthits th,.mthits td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 .mthits .small{font-size:12px}

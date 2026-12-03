@@ -201,7 +201,7 @@ func previewVideos(c *Ctx, entries []library.FileEntry, n int) []map[string]any 
 			key = "s" + strconv.Itoa(it.ShowID)
 			if poster == "" {
 				if sh, ok := c.Lib.Show(it.ShowID); ok {
-					poster = showImage(sh, false)
+					poster = showImage(c, sh, false)
 				}
 			}
 		}

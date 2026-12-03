@@ -25,7 +25,7 @@
     "Dieses Gerät kann HLS nicht abspielen.": "This device cannot play HLS.", "Gesehen": "Watched",
     "Konto oder Passwort falsch": "Wrong account or password", "Server nicht erreichbar": "Server not reachable",
     "Menü": "Menu", "App-Einstellungen": "App settings",
-    "Lade …": "Loading …", "Folgen": "Episodes", "Umgewandelt": "Transcoded", "Zurück": "Back",
+    "Lade …": "Loading …", "Folgen": "Episodes", "Umgewandelt": "Transcoded", "Live": "Live", "Zurück": "Back",
     "Wiedergabe fehlgeschlagen – Ton wird umgewandelt …": "Playback failed – converting audio …",
     "Wiedergabe fehlgeschlagen – wird vollständig umgewandelt …": "Playback failed – fully transcoding …",
     "Vollständig umgewandelt": "Fully transcoded", "Zeitüberschreitung": "Timeout",
@@ -180,7 +180,9 @@
   }
   const isEp = (it) => it.Type === "Episode";
   // Untertitel einer Folge: „Serie · S01E02“
-  const sub = (it) => `${it.SeriesName || ""} · S${it.ParentIndexNumber ?? "?"}E${it.IndexNumber ?? "?"}`;
+  // (Sender einer Senderliste haben keine Folgennummer: nur die Serie)
+  const se = (it) => (it.IndexNumber == null ? "" : `S${it.ParentIndexNumber ?? "?"}E${it.IndexNumber}`);
+  const sub = (it) => [it.SeriesName || "", se(it)].filter(Boolean).join(" · ");
   function card(it, wide) {
     const ud = it.UserData || {};
     const src = isEp(it) && wide ? img(it, "Primary", 240) || img(it, "Backdrop", 240) : img(it, "Primary", 360);
@@ -333,6 +335,8 @@
       return `<div class="ep"><button type="button" class="card wide" data-ep="${esc(e.Id)}" data-start="${ep > 30 && !eu.Played ? ticks(ep) : 0}"><div class="pic">${src ? `<img loading="lazy" src="${esc(src)}" alt="">` : `<div class="ph">▶</div>`}${eu.Played ? '<span class="seen">✓</span>' : ""}${pct ? `<span class="prog"><i style="width:${pct}%"></i></span>` : ""}</div></button>
         <div class="eb"><div class="et">${esc((e.IndexNumber != null ? e.IndexNumber + ". " : "") + (e.Name || t("Folge {0}", e.IndexNumber)))}${e.CanDownload ? ` <button type="button" class="dl" data-dl="${esc(e.Id)}" title="${esc(t("⤓ Herunterladen"))}" aria-label="${esc(t("⤓ Herunterladen"))}">⤓</button>` : ""}</div><p class="dlmsg muted" data-dlmsg="${esc(e.Id)}" hidden></p>${e.RunTimeTicks >= 6e8 ? `<div class="s muted">${esc(t("{0} Min.", Math.round(secs(e.RunTimeTicks) / 60)))}${ep > 30 && !eu.Played ? " · " + esc(fmtTime(ep)) : ""}</div>` : ""}${e.Overview ? `<div class="eo">${esc(e.Overview)}</div>` : ""}</div></div>`;
     }).join("");
+    // Senderliste (Folgen ohne Nummer, eine Staffel): keine Staffelauswahl
+    if (seasons.length === 1 && eps.length && eps.every((e) => e.IndexNumber == null)) $(".seasons").hidden = true;
     $$("[data-ep]").forEach((b) => b.addEventListener("click", () => play(eps.find((e) => e.Id === b.dataset.ep), +b.dataset.start)));
     $$("[data-dl]").forEach((b) => {
       const e = eps.find((x) => x.Id === b.dataset.dl), box = $(`[data-dlmsg="${CSS.escape(e.Id)}"]`);
@@ -343,7 +347,7 @@
     const nextEp = eps.find((e) => !(e.UserData || {}).Played);
     if (nextEp) {
       const np = secs((nextEp.UserData || {}).PlaybackPositionTicks);
-      $("#acts").innerHTML = `<button type="button" class="primary">${esc(np > 30 ? t("▶ Fortsetzen ab {0}", fmtTime(np)) : t("▶ Abspielen"))} · S${nextEp.ParentIndexNumber}E${nextEp.IndexNumber}</button>`;
+      $("#acts").innerHTML = `<button type="button" class="primary">${esc(np > 30 ? t("▶ Fortsetzen ab {0}", fmtTime(np)) : t("▶ Abspielen"))} ${se(nextEp) ? " · " + se(nextEp) : ""}</button>`;
       $("#acts button").addEventListener("click", () => play(nextEp, np > 30 ? ticks(np) : 0));
     }
   }
@@ -355,7 +359,7 @@
   const IOS = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const nativeDl = () => !!(window.NativeShell && typeof window.NativeShell.downloadFile === "function");
   const absUrl = (p) => new URL(BASE + p, location.href).href;
-  const dlName = (it, ext) => ((isEp(it) ? `${it.SeriesName} - S${it.ParentIndexNumber}E${it.IndexNumber} - ${it.Name}` : it.Name + (it.ProductionYear ? ` (${it.ProductionYear})` : "")) || "Video").replace(/[\\/:*?"<>|]+/g, " ").trim() + "." + ext;
+  const dlName = (it, ext) => ((isEp(it) ? [it.SeriesName, se(it), it.Name].filter(Boolean).join(" - ") : it.Name + (it.ProductionYear ? ` (${it.ProductionYear})` : "")) || "Video").replace(/[\\/:*?"<>|]+/g, " ").trim() + "." + ext;
   const needsMp4 = (it) => IOS && nativeDl() && !/^(mp4|m4v|mov)$/i.test(it.Container || "");
   // Gestartete Downloads, deren Übertragung noch läuft (Id → Startzeit).
   // Was danach in der App liegt, kann die Seite nicht sehen (Löschen in der
@@ -580,7 +584,7 @@
     const my = ++attempt;
     if (!level && !useJs) { playT0 = Date.now(); jsTried = -1; }
     await stop(false);
-    $("#pTitle").textContent = isEp(item) ? `${item.SeriesName} – S${item.ParentIndexNumber}E${item.IndexNumber} ${item.Name}` : item.Name;
+    $("#pTitle").textContent = isEp(item) ? [item.SeriesName, [se(item), item.Name].filter(Boolean).join(" ")].join(" – ") : item.Name;
     if (!level) { $("#pMsg").textContent = t("Wird vorbereitet …"); $("#pDiag").hidden = true; }
     $("#player").hidden = false;
     let pi;
@@ -652,7 +656,7 @@
       video.addEventListener("loadedmetadata", begin, { once: true });
       video.addEventListener("error", () => fail(mediaErr()), { once: true });
     } else if (src.TranscodingUrl) {
-      $("#pMsg").textContent = t(level >= 3 ? "Vollständig umgewandelt" : "Umgewandelt") + (useJs ? " · " + t("eigener Player") : "") + (maxBr ? " · " + t("Leitung ca. {0} Mbit/s", (bw.bps / 1e6).toFixed(1).replace(".", de ? "," : ".")) : "");
+      $("#pMsg").textContent = t(src.IsInfiniteStream ? "Live" : level >= 3 ? "Vollständig umgewandelt" : "Umgewandelt") + (useJs ? " · " + t("eigener Player") : "") + (maxBr ? " · " + t("Leitung ca. {0} Mbit/s", (bw.bps / 1e6).toFixed(1).replace(".", de ? "," : ".")) : "");
       // Übersicht (master.m3u8) mit CODECS, Auflösung und VIDEO-RANGE – wie
       // bei Jellyfin. Lädt der Apple-Player die Segmentliste direkt, fragt er
       // fMP4-Segmente (HEVC/4K) endlos ab.

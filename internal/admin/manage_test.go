@@ -111,3 +111,42 @@ func TestDSMDelete(t *testing.T) {
 		t.Fatal("Pfad außerhalb einer Freigabe angenommen")
 	}
 }
+
+// TestEditEndpoint: Angaben von Hand (Titel, Jahr, Beschreibung, Darsteller)
+// für einen Film; Prüfung der Eingaben, Rücksetzen auf automatisch.
+func TestEditEndpoint(t *testing.T) {
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "Film B (2001).mkv"), []byte("x"), 0o644)
+	lib, _ := library.Open(filepath.Join(t.TempDir(), "lib.json"))
+	if _, err := lib.Scan([]config.Folder{{Path: root, Type: "movie"}}); err != nil {
+		t.Fatal(err)
+	}
+	items, _ := lib.Items(library.Query{Kind: "movie"})
+	id := items[0].ID
+	h := &Handler{S: &vs.Server{Lib: lib}}
+	sess := auth.Session{Account: "admin"}
+	post := func(body string) (int, map[string]any) {
+		rec := httptest.NewRecorder()
+		h.setEdit(rec, httptest.NewRequest("POST", "/dsvr/api/edit", strings.NewReader(body)), sess)
+		var m map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &m)
+		return rec.Code, m
+	}
+	code, m := post(`{"kind":"movie","id":` + itoa(id) + `,"title":"Film B","year":1999,"summary":"Eine Geschichte.","actors":["Anna A"," Ben B "]}`)
+	if code != 200 || m["custom_title"] != "" || m["meta"].(map[string]any)["summary"] != "Eine Geschichte." || m["meta"].(map[string]any)["released"] != "1999-01-01" {
+		t.Fatalf("Speichern: %d %v", code, m)
+	}
+	it, _ := lib.Item(id)
+	if it.Edit == nil || it.Edit.Year != 1999 || len(it.Edit.Actors) != 2 || it.Edit.Actors[1] != "Ben B" {
+		t.Fatalf("gespeichert: %+v", it.Edit)
+	}
+	if code, _ := post(`{"kind":"movie","id":` + itoa(id) + `,"year":1500}`); code != 400 {
+		t.Fatalf("Jahr 1500 angenommen: %d", code)
+	}
+	if code, _ := post(`{"kind":"movie","id":99999,"title":"x"}`); code != 404 {
+		t.Fatalf("unbekannt: %d", code)
+	}
+	if code, m := post(`{"kind":"movie","id":` + itoa(id) + `,"title":"","year":0,"summary":"","actors":[]}`); code != 200 || m["edit"] != nil {
+		t.Fatalf("zurücksetzen: %d %v", code, m)
+	}
+}

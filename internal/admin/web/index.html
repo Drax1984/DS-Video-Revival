@@ -195,6 +195,16 @@
     <h3>Sendung suchen und abonnieren</h3>
     <form id="mtSearch" class="row wrap"><input name="q" class="wide" placeholder="z.B. Tatort, Sendung mit der Maus, heute-show" aria-label="Suchbegriff"><button type="submit" class="secondary">Suchen</button></form>
     <div id="mtHits"></div>
+    <h3>Senderliste hochladen (M3U/M3U8)</h3>
+    <p class="muted">Eine eigene Liste mit Livestreams (IPTV) als .m3u- oder .m3u8-Datei. Die Sender erscheinen mit ihrem Namen als Einträge einer Serie mit dem gewählten Namen in der TV-Mediathek, in der Reihenfolge der Liste. HLS-Adressen gehen direkt an den Player; andere Ströme (z.B. vom Sat-Receiver) laufen als Live-HLS – das Bild wird dabei in Vollbilder umgerechnet (iPhone und iPad zeigen Halbbilder nicht an), der Ton zu AAC.
+      Senderlogos: aus der Liste, sonst die Picons des Receivers (Enigma2), sonst nach dem Sendernamen von tv-logos bzw. aus der Senderdatenbank von iptv-org.
+      Übernommen werden Adressen mit http/https; Adressen wie rtsp:// oder udp:// lassen die Apps nicht abspielen.</p>
+    <form id="mtList" class="row wrap">
+      <input name="name" maxlength="80" placeholder="Name, z.B. Live-TV" aria-label="Name der Serie">
+      <input type="file" name="file" aria-label="Senderliste (M3U/M3U8)">
+      <button type="submit" class="secondary">Hochladen</button>
+      <span id="mtListMsg" class="muted" role="status"></span>
+    </form>
     <p class="muted">Wer die Sendungen sieht, legst du unter „Benutzerrechte“ fest. Abgelaufene Sendungen verschwinden beim nächsten Abgleich, mit ihnen die Wiedergabeposition.</p>
   </section>
 
@@ -270,11 +280,13 @@
         <div id="dEpisodes"></div>
         <div id="dFiles"></div>
         <div id="dAdmin" class="adminbox" hidden>
-          <h4>Titel</h4>
-          <form id="titleForm" class="row wrap">
-            <input name="title" id="dTitleIn" maxlength="200" placeholder="Titel (leer = automatisch)">
-            <button type="submit">Speichern</button>
-            <button type="button" id="dTitleReset" class="secondary">Automatisch</button>
+          <h4>Angaben</h4>
+          <form id="titleForm" class="editform">
+            <label class="grow">Titel <input name="title" id="dTitleIn" maxlength="200" placeholder="Titel (leer = automatisch)"></label>
+            <label>Jahr <input name="year" id="dYearIn" type="number" min="1870" max="2100" class="num" placeholder="–"></label>
+            <label class="full">Beschreibung <textarea name="summary" id="dSummaryIn" rows="5" maxlength="10000" placeholder="leer = automatisch"></textarea></label>
+            <label class="full">Darsteller <input name="actors" id="dActorsIn" maxlength="4000" placeholder="Namen, mit Komma getrennt (leer = automatisch)"></label>
+            <div class="row wrap full"><button type="submit">Speichern</button><button type="button" id="dTitleReset" class="secondary">Automatisch</button></div>
           </form>
           <p id="dTitleMsg" class="muted"></p>
           <h4>Cover und Banner</h4>
@@ -283,6 +295,7 @@
             <div class="imgslot"><div id="dImgBackdrop" class="imgprev backdrop" role="img" aria-label="Banner"></div><div class="imgbtns"><button type="button" data-imgpick="backdrop">Banner wählen …</button><button type="button" class="secondary" data-imgreset="backdrop">Zurücksetzen</button></div><input type="file" accept="image/*" data-imgup="backdrop" hidden></div>
           </div>
           <p id="dImgMsg" class="muted"></p>
+          <div id="dAssignBox">
           <h4>Metadaten korrigieren</h4>
           <form id="assignForm" class="row wrap">
             <input name="ref" placeholder="IMDb-ID (tt0068646), Wikidata (Q47703) oder TMDb-Nr." required>
@@ -292,6 +305,7 @@
           <p id="assignMsg" class="muted"></p>
           <h4>Jugendschutz</h4>
           <div class="row wrap"><label>FSK <select id="dFsk"></select></label><span id="dFskMsg" class="muted"></span></div>
+          </div>
           <div id="dDelBox" hidden>
             <h4>Löschen</h4>
             <div class="row wrap"><button type="button" id="dDelete" class="danger">Titel löschen</button><span id="dDelMsg" class="muted"></span></div>

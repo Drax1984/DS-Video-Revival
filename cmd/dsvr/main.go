@@ -177,7 +177,11 @@ func cmdServe(args []string) error {
 		srv.Mediathek.Client.API = v
 		srv.Mediathek.AllowPrivate = true
 	}
+	srv.CacheDir = filepath.Join(cfg.DataDir, "cache")
 	srv.Mediathek.ImageDir = filepath.Join(cfg.DataDir, "cache", "mediathek")
+	srv.Mediathek.EPGDir = filepath.Join(cfg.DataDir, "cache", "epg")
+	srv.Mediathek.ListDir = filepath.Join(cfg.DataDir, "playlists") // hochgeladene Senderlisten
+	srv.Mediathek.LogoIndexFile = filepath.Join(cfg.DataDir, "cache", "senderlogos.json")
 	srv.Mediathek.FFmpeg = func() string { return srv.HLS.FFmpeg }
 	srv.Mediathek.OnChange = func() { srv.Meta.Trigger() }
 	srv.Meta = metadata.NewEngine(lib)

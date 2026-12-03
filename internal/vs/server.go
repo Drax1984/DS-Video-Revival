@@ -53,6 +53,14 @@ type Server struct {
 	connsOnce sync.Once
 	conns     *Conns
 
+	listImgLog sync.Map // Bildabrufe für Senderlisten, schon protokolliert (logListImage)
+
+	// CacheDir: Ablage erzeugter Bilder (Platzhalter für Sender ohne Logo);
+	// leer = Temp-Verzeichnis.
+	CacheDir        string
+	placeholderOnce sync.Once
+	placeholder     string
+
 	// Jellyfin: Jellyfin-kompatible Schnittstelle (nil = nicht eingebunden).
 	Jellyfin JellyfinAPI
 	// Mediathek: abonnierte Sendungen der öffentlich-rechtlichen Mediatheken.

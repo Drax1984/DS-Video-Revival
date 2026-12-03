@@ -79,10 +79,14 @@ var (
 	groupRe   = regexp.MustCompile(`GROUP-ID="([^"]*)"`)
 )
 
-// RewritePlaylist macht alle Adressen einer HLS-Liste absolut. Mehrere
+// RewritePlaylist macht alle Adressen einer HLS-Liste absolut und lässt von
+// einer Übersichtsliste nur die beste Variante bis Full HD (BestVariants). Mehrere
 // Standard-Tonspuren einer Gruppe (DEFAULT=YES, z.B. Klare Sprache und
 // Audiodeskription beim WDR): nur die erste bleibt Standard.
 func RewritePlaylist(body []byte, base *url.URL) []byte {
+	if best, _, _ := BestVariants(string(body)); best != string(body) {
+		body = []byte(best) // nur die beste Variante bis Full HD
+	}
 	abs := func(ref string) string {
 		u, err := url.Parse(strings.TrimSpace(ref))
 		if err != nil {
@@ -91,6 +95,7 @@ func RewritePlaylist(body []byte, base *url.URL) []byte {
 		return secureURL(base.ResolveReference(u).String())
 	}
 	defaults := map[string]bool{}
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf")) // BOM
 	var out strings.Builder
 	for _, line := range strings.Split(strings.ReplaceAll(string(body), "\r\n", "\n"), "\n") {
 		switch {

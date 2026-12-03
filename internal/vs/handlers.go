@@ -1,6 +1,7 @@
 package vs
 
 import (
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -296,28 +297,35 @@ func serveImage(c *Ctx, backdrop bool) {
 	// Backdrop: mapper_id (App ConnectionManager). IDs sind über Objekte eindeutig.
 	id := c.Req.Int("id", c.Req.Int("mapper_id", -1))
 	var path string
-	if it, ok := c.Lib.Item(id); ok && c.Req.Str("type") != "tvshow" {
+	list, changing := false, false // Sender einer Senderliste; Bild wechselt (Logo, laufende Sendung)
+	_, isShow := c.Lib.Show(id)
+	// Kennungen sind über Objekte eindeutig: „type=tvshow“ mit der Kennung
+	// einer Folge liefert das Bild der Folge.
+	if it, ok := c.Lib.Item(id); ok && (c.Req.Str("type") != "tvshow" || !isShow) {
+		list = it.Kind == "episode" && c.S.Lib.ListItem(it)
+		changing = list || c.S.Lib.LiveImage(it.ID) != ""
 		if backdrop {
 			// Hochgeladenes Banner vor Bildern neben der Datei (wie beim Plakat).
 			if it.CustomBackdrop != "" && library.ValidImage(it.CustomBackdrop) {
 				path = it.AppBackdropPath()
-			} else if path = findBackdrop(c, it); path == "" {
-				path = it.BackdropPath()
-			}
-		} else {
-			path = it.PosterPath()
-			if path == "" && it.Kind == "episode" {
-				if path = it.BackdropPath(); path == "" {
-					if sh, ok := c.Lib.Show(it.ShowID); ok {
-						path = showImage(sh, false)
-					}
+			} else if path = c.S.Lib.LiveImage(it.ID); path == "" {
+				if path = findBackdrop(c, it); path == "" {
+					path = it.BackdropPath()
 				}
 			}
+		} else if path = it.PosterPath(); it.Kind == "episode" {
+			path = episodePoster(c, it) // wie poster_mtime
+		}
+		if list {
+			c.S.logListImage(c, it, backdrop, path)
 		}
 	} else if sh, ok := c.Lib.Show(id); ok {
-		path = showImage(sh, backdrop)
-		if backdrop {
+		if path = showLiveImage(c, sh, backdrop); path != "" {
+			changing = true // Bild der laufenden Sendung
+		} else if backdrop {
 			path = sh.AppBackdropPath()
+		} else {
+			path = sh.PosterPath()
 		}
 	}
 	if path == "" {
@@ -352,7 +360,50 @@ func serveImage(c *Ctx, backdrop bool) {
 		ct = "image/png"
 	}
 	c.W.Header().Set("Content-Type", ct)
+	if changing { // Logos bzw. Bilder der laufenden Sendung wechseln: immer nachfragen
+		c.W.Header().Set("Cache-Control", "no-cache")
+	}
 	http.ServeContent(c.W, c.Req.HTTP, "", st.ModTime(), f)
+}
+
+// logListImage: Bildabrufe für Sender einer Senderliste im Protokoll – je Art
+// des Abrufs einmal (Feldtest: welches Bild fragt welche App an).
+func (s *Server) logListImage(c *Ctx, it library.Item, backdrop bool, path string) {
+	got := "Logo"
+	switch {
+	case path == "":
+		got = "kein Bild"
+	case path == s.listPlaceholder():
+		got = "Platzhalter (kein Logo)"
+	case it.Meta == nil || path != it.Meta.Backdrop:
+		got = "anderes Bild"
+	}
+	dev, _ := DeviceLabel(c.Req.HTTP.UserAgent())
+	key := fmt.Sprintf("%s|%s|%s|%v|%s|%s", c.Req.API, c.Req.Method, c.Req.Str("type"), backdrop, got, dev)
+	if _, seen := s.listImgLog.LoadOrStore(key, true); seen {
+		return
+	}
+	log.Printf("vs: Senderliste – %s für „%s“ angefragt (%s, type=%q, poster_mtime=%q, %s): %s",
+		map[bool]string{true: "Banner", false: "Bild"}[backdrop], it.Title, c.Req.API, c.Req.Str("type"),
+		c.Req.Str("poster_mtime"), dev, got)
+}
+
+// logListEpisodes: Folgenliste einer Senderliste im Protokoll – je App und
+// angefragten Feldern einmal (Feldtest: bekommt die App poster_mtime?).
+func (s *Server) logListEpisodes(c *Ctx, out []map[string]any) {
+	dev, _ := DeviceLabel(c.Req.HTTP.UserAgent())
+	add := c.Req.Str("additional")
+	key := c.Req.API + "|" + add + "|" + dev
+	if _, seen := s.listImgLog.LoadOrStore(key, true); seen {
+		return
+	}
+	n := 0
+	for _, o := range out {
+		if a, ok := o["additional"].(map[string]any); ok && a["poster_mtime"] != nil {
+			n++
+		}
+	}
+	log.Printf("vs: Senderliste – Folgenliste angefragt (%s, %s, additional=%s): %d Sender, %d mit poster_mtime", c.Req.API, dev, add, len(out), n)
 }
 
 func findBackdrop(c *Ctx, it library.Item) string {

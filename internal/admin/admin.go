@@ -198,12 +198,18 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.mediathekSearch(w, r)
 	case "/dsvr/api/mediathek/refresh":
 		h.mediathekRefresh(w, r)
+	case "/dsvr/api/mediathek/playlist":
+		h.mediathekPlaylist(w, r)
+	case "/dsvr/api/mediathek/receivertest":
+		h.mediathekReceiverTest(w, r)
 	case "/dsvr/api/connections":
 		h.connections(w, r, sess)
 	case "/dsvr/api/fsk":
 		h.fsk(w, r)
 	case "/dsvr/api/title":
 		h.setTitle(w, r, sess)
+	case "/dsvr/api/edit":
+		h.setEdit(w, r, sess)
 	case "/dsvr/api/image":
 		h.customImage(w, r, sess)
 	case "/dsvr/api/tree":

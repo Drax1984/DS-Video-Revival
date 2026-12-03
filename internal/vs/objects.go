@@ -25,6 +25,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -168,25 +169,49 @@ func videoObject(c *Ctx, it library.Item, add []string, probe bool) map[string]a
 			o["original_available"] = it.Recorded[:10]
 		}
 	}
-	if m := it.Meta; m != nil && !m.NotFound {
+	if m := it.Info(); m != nil && !m.NotFound { // mit Angaben von Hand
 		o["certificate"], o["tagline"], o["metadata_locked"] = m.Certificate, m.Tagline, m.Locked
 		if m.Released != "" {
 			o["original_available"] = m.Released
 		}
 	}
+	list := it.Kind == "episode" && c.Lib.ListItem(it)
 	if it.Kind == "episode" {
 		// Episoden: title = Serientitel, tagline = Episodentitel (Video-Info-Plugin-Guide).
 		o["title"], o["tagline"] = it.Show, it.EpisodeTitle()
 		o["season"], o["episode"] = it.Season, it.Episode
+		if list || c.Lib.NoNumber(it) { // auch Livestreams der Mediathek
+			// Senderliste: Name des Senders statt „S01E07“ – die Apps hängen
+			// Staffel/Folge nur an, wenn sie nicht 0 sind (Android:
+			// Common.appendTitleSE). Reihenfolge kommt vom Server.
+			// (Feldtest 0.7.0-0010, iOS: mit Folgennummer „Episode 2“ statt
+			// „Sonstige“, Bilder fragt die App so oder so nicht an.)
+			o["season"], o["episode"] = 0, 0
+			if iosApp(c) {
+				// Versuch (Feldtest 0.7.0-0019): DS video für iPhone/iPad lädt
+				// nach dem Schließen die Serie neu und landete bei Sendern ganz
+				// oben, obwohl last_watched gesetzt ist – vermutlich sucht die
+				// App die zuletzt gesehene Folge über ihre Nummer (alle 0 →
+				// erste). Platz in der Liste als Folge („Episode 37“ statt
+				// „Sonstige“).
+				o["episode"] = it.Episode
+			}
+		}
 		o["tvshow_id"], o["tvshow_mapper_id"] = it.ShowID, it.ShowID
 		if sh, ok := c.Lib.Show(it.ShowID); ok {
 			o["title"] = sh.DisplayTitle() // wie in der Serienliste
-			if t, ok := mtimeOf(showImage(sh, true)); ok {
+			if t, ok := mtimeOf(showImage(c, sh, true)); ok {
 				o["tvshow_backdrop_mtime"] = t
 			}
 		}
 	}
-	o["additional"] = additionalFor(c, it, add, probe)
+	a := additionalFor(c, it, add, probe)
+	if list && !slices.Contains(add, "poster_mtime") { // Logo des Senders, auch ungefragt
+		if t, ok := additionalFor(c, it, []string{"poster_mtime"}, false)["poster_mtime"]; ok {
+			a["poster_mtime"] = t
+		}
+	}
+	o["additional"] = a
 	return o
 }
 
@@ -197,7 +222,7 @@ func movieObject(c *Ctx, it library.Item, add []string, probe bool) map[string]a
 
 func additionalFor(c *Ctx, it library.Item, add []string, probe bool) map[string]any {
 	a := map[string]any{}
-	m := it.Meta
+	m := it.Info()
 	if m != nil && m.NotFound {
 		m = nil
 	}
@@ -207,6 +232,9 @@ func additionalFor(c *Ctx, it library.Item, add []string, probe bool) map[string
 			a[k] = ""
 			if m != nil {
 				a[k] = m.Summary
+			}
+			if n, ok := c.S.Lib.LiveNow(it.ID); ok && (it.Edit == nil || it.Edit.Summary == "") { // Livesender: laufende Sendung
+				a[k] = n.Summary()
 			}
 		case "actor", "director", "writer", "genre":
 			var v []string
@@ -221,17 +249,17 @@ func additionalFor(c *Ctx, it library.Item, add []string, probe bool) map[string
 		case "parental_control":
 			a["is_parental_controlled"] = false
 		case "poster_mtime":
-			// Folgen: Szenenbild (TMDb, Mediathek) – getimage liefert es als
-			// Plakat der Folge; ohne poster_mtime lädt die iOS-App kein Bild.
+			// Folgen: Szenenbild (TMDb, Mediathek) bzw. Ersatz – getimage
+			// liefert es als Plakat der Folge (episodePoster).
 			p := it.PosterPath()
-			if p == "" && it.Kind == "episode" && library.ValidImage(it.BackdropPath()) {
-				p = it.BackdropPath()
+			if it.Kind == "episode" {
+				p = episodePoster(c, it)
 			}
 			if t, ok := mtimeOf(p); ok && c.S.Cfg().SendPosterMtime {
 				a[k] = t
 			}
 		case "backdrop_mtime":
-			if t, ok := mtimeOf(it.BackdropPath()); ok && c.S.Cfg().SendPosterMtime {
+			if t, ok := mtimeOf(itemBackdrop(c, it)); ok && c.S.Cfg().SendPosterMtime {
 				a[k] = t
 			}
 		case "watched_ratio":
@@ -294,11 +322,23 @@ func containerType(f library.File) string {
 	return strings.TrimPrefix(strings.ToLower(filepath.Ext(f.Path)), ".")
 }
 
+// LiveDuration: Laufzeit, die die DS-video-Apps für Livestreams bekommen.
+const LiveDuration = 24 * 3600.0
+
 // fileObject: Dateiobjekt (App-Modell VideoVo.FileVo).
 func fileObject(f library.File, produced bool) map[string]any {
 	pr := f.Probe
 	if pr == nil {
 		pr = &library.Probe{}
+	}
+	dur := pr.Duration
+	if f.IsLive() {
+		// Livestream: Die Apps werten „Position > 95 % der Laufzeit“ als zu
+		// Ende gesehen und bieten dann die nächste Folge an („Nächstes Video
+		// … wiedergeben?“) – bei Laufzeit 0 nach jedem Zurückgehen (Android:
+		// VideoInfoActivity.onActivityResult). Eine Position wird nicht
+		// gespeichert, Fortsetzen gibt es daher nicht.
+		dur = LiveDuration
 	}
 	return map[string]any{
 		"id":                  strconv.Itoa(f.ID),
@@ -306,7 +346,7 @@ func fileObject(f library.File, produced bool) map[string]any {
 		"sharepath":           sharePath(f.Path),
 		"filesize":            strconv.FormatInt(f.Size, 10),
 		"container_type":      containerType(f),
-		"duration":            hms(pr.Duration),
+		"duration":            hms(dur),
 		"resolutionx":         strconv.Itoa(pr.Width),
 		"resolutiony":         strconv.Itoa(pr.Height),
 		"video_codec":         pr.VideoCodec,
@@ -344,11 +384,17 @@ func (s *Server) watchedRatio(account string, it library.Item) float64 {
 	return math.Round(best*1000) / 1000
 }
 
+// lastWatched: letzte Wiedergabe eines Titels – gespeicherte Position oder
+// Start des Streams (Livesender haben keine Position). Die Apps markieren
+// damit die zuletzt gesehene Folge und springen zu ihr bzw. ihrer Staffel.
 func (s *Server) lastWatched(account string, it library.Item) int64 {
 	var last int64
 	for _, f := range s.Lib.Files(it) {
 		if ws, ok := s.Lib.Watch(account, f.ID); ok && ws.UpdatedAt > last {
 			last = ws.UpdatedAt
+		}
+		if t := s.Lib.Played(account, f.ID); t > last {
+			last = t
 		}
 	}
 	return last
@@ -409,11 +455,63 @@ func emptyList(key string) handlerFunc {
 	}
 }
 
-func showImage(sh library.Show, backdrop bool) string {
+// episodePoster: Bild einer Folge für DS video – eigenes Plakat, Szenenbild;
+// sonst bei Sendern einer Senderliste ein neutrales Bild, bei anderen Folgen
+// das Plakat der Serie. Jede Folge braucht eins: Die iOS-App lädt die Bilder
+// einer Serie der Reihe nach und hört bei der ersten Folge ohne poster_mtime
+// auf (Feldtest 0.7.0-0011: erster Sender ohne Logo – kein einziges
+// Senderbild angefragt; bei „Tatort“ mit Bild für jede Folge alle).
+func episodePoster(c *Ctx, it library.Item) string {
+	if p := c.S.Lib.LiveImage(it.ID); p != "" { // Livestream: Bild der laufenden Sendung
+		return p
+	}
+	if p := it.PosterPath(); p != "" {
+		return p
+	}
+	if p := it.BackdropPath(); p != "" && library.ValidImage(p) {
+		return p
+	}
+	if c.S.Lib.ListItem(it) {
+		return c.S.listPlaceholder()
+	}
+	if sh, ok := c.Lib.Show(it.ShowID); ok {
+		return showImage(c, sh, false)
+	}
+	return ""
+}
+
+// itemBackdrop: Banner eines Objekts – bei Livestreams der TV-Mediathek das
+// Bild der laufenden Sendung.
+func itemBackdrop(c *Ctx, it library.Item) string {
+	if p := c.S.Lib.LiveImage(it.ID); p != "" && it.CustomBackdrop == "" {
+		return p
+	}
+	return it.BackdropPath()
+}
+
+// showImage: Cover bzw. Banner einer Serie – besteht sie nur aus einem
+// Livestream der TV-Mediathek (Abo „Arte“), das Bild der laufenden Sendung,
+// solange kein eigenes hochgeladen ist.
+func showImage(c *Ctx, sh library.Show, backdrop bool) string {
+	if p := showLiveImage(c, sh, backdrop); p != "" {
+		return p
+	}
 	if backdrop {
 		return sh.BackdropPath()
 	}
 	return sh.PosterPath()
+}
+
+// showLiveImage: Bild der laufenden Sendung für eine solche Serie ("" sonst).
+func showLiveImage(c *Ctx, sh library.Show, backdrop bool) string {
+	custom := sh.CustomPoster
+	if backdrop {
+		custom = sh.CustomBackdrop
+	}
+	if custom != "" && library.ValidImage(custom) {
+		return ""
+	}
+	return c.S.Lib.ShowLiveImage(sh.ID, backdrop)
 }
 
 func showObject(c *Ctx, sh library.Show, add []string) map[string]any {
@@ -424,7 +522,8 @@ func showObject(c *Ctx, sh library.Show, add []string) map[string]any {
 	if t := sh.DisplayTitle(); t != title {
 		o["title"], o["sort_title"] = t, library.SortTitle(t)
 	}
-	if m := sh.Meta; m != nil && !m.NotFound {
+	info := sh.Info() // mit Angaben von Hand
+	if m := info; m != nil && !m.NotFound {
 		o["original_available"], o["certificate"], o["tagline"] = m.Released, m.Certificate, m.Tagline
 	}
 	a := map[string]any{}
@@ -432,22 +531,24 @@ func showObject(c *Ctx, sh library.Show, add []string) map[string]any {
 		switch k {
 		case "summary":
 			a[k] = ""
-			if sh.Meta != nil {
-				a[k] = sh.Meta.Summary
+			if n, ok := c.S.Lib.ShowLiveNow(sh.ID); ok && (sh.Edit == nil || sh.Edit.Summary == "") { // nur ein Livestream: laufende Sendung
+				a[k] = n.Summary()
+			} else if info != nil && !info.NotFound {
+				a[k] = info.Summary
 			}
 		case "poster_mtime":
-			if t, ok := mtimeOf(showImage(sh, false)); ok {
+			if t, ok := mtimeOf(showImage(c, sh, false)); ok {
 				a[k] = t
 			}
 		case "backdrop_mtime":
-			if t, ok := mtimeOf(showImage(sh, true)); ok {
+			if t, ok := mtimeOf(showImage(c, sh, true)); ok {
 				a[k] = t
 			}
 		case "extra":
-			a[k] = extraJSON(sh.Meta)
+			a[k] = extraJSON(info)
 		case "actor", "director", "writer", "genre":
 			var v []string
-			if m := sh.Meta; m != nil {
+			if m := info; m != nil && !m.NotFound {
 				v = map[string][]string{"actor": m.Actors, "director": m.Directors, "writer": m.Writers, "genre": m.Genres}[k]
 			}
 			setNames(c, a, k, v)
@@ -512,14 +613,21 @@ func episodeList(key string) handlerFunc {
 		}
 		if q.SortBy == "" || q.SortBy == "title" {
 			q.SortBy = ""
-			if c.S.mediathekEpisodes(q) { // Mediathek: neueste Sendung oben
-				q.SortBy, q.Desc = "added", true
+			if c.S.mediathekEpisodes(q) {
+				if q.ShowID != 0 { // Serie der Mediathek: neueste Staffel oben, darin Folge 1, 2, …
+					q.SortBy, q.Desc = "season_desc", false
+				} else { // ganze Mediathek: neueste Sendung oben
+					q.SortBy, q.Desc = "added", true
+				}
 			}
 		}
 		items, total := c.Lib.Items(q)
 		out := make([]map[string]any, 0, len(items))
 		for _, it := range items {
 			out = append(out, videoObject(c, it, add, false))
+		}
+		if len(items) > 0 && c.Lib.ListItem(items[0]) {
+			c.S.logListEpisodes(c, out)
 		}
 		webapi.OK(c.W, map[string]any{key: out, "offset": q.Offset, "total": total})
 	}

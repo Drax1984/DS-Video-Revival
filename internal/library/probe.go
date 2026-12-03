@@ -31,7 +31,8 @@ type Probe struct {
 	Tool         string        `json:"tool,omitempty"`          // womit analysiert (für Wiederholung nach Werkzeugwechsel)
 	VideoProfile string        `json:"video_profile,omitempty"` // z.B. „High“, „High 10“, „Main 10“
 	PixFmt       string        `json:"pix_fmt,omitempty"`
-	Version      int           `json:"v,omitempty"` // Stand der Analyse (ProbeVersion)
+	FieldOrder   string        `json:"field_order,omitempty"` // „progressive“, „tt“ … (Halbbilder)
+	Version      int           `json:"v,omitempty"`           // Stand der Analyse (ProbeVersion)
 }
 
 // ProbeVersion: ab 2 mit Profilen (Video/Audio) – ältere Analysen werden bei
@@ -87,6 +88,10 @@ func FindFFprobe(ffmpeg string) string {
 // RunProbe executes ffprobe (Zeitlimit 20 s). Ist tool ein ffmpeg statt
 // ffprobe, wird dessen Stream-Übersicht ausgewertet.
 func RunProbe(ffprobe, path string) *Probe {
+	return runProbe(ffprobe, path, nil, 20*time.Second)
+}
+
+func runProbe(ffprobe, path string, extra []string, timeout time.Duration) *Probe {
 	if IsFFmpegTool(ffprobe) {
 		return runFFmpegProbe(ffprobe, path)
 	}
@@ -94,9 +99,11 @@ func RunProbe(ffprobe, path string) *Probe {
 	if ffprobe == "" {
 		return p
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", path).Output()
+	args := append([]string{"-v", "error"}, extra...)
+	args = append(args, "-print_format", "json", "-show_format", "-show_streams", path)
+	out, err := exec.CommandContext(ctx, ffprobe, args...).Output()
 	if err != nil {
 		return p
 	}
@@ -110,6 +117,7 @@ func RunProbe(ffprobe, path string) *Probe {
 			CodecName    string            `json:"codec_name"`
 			Profile      string            `json:"profile"`
 			PixFmt       string            `json:"pix_fmt"`
+			FieldOrder   string            `json:"field_order"`
 			Width        int               `json:"width"`
 			Height       int               `json:"height"`
 			AvgFrameRate string            `json:"avg_frame_rate"`
@@ -131,7 +139,7 @@ func RunProbe(ffprobe, path string) *Probe {
 			if p.VideoCodec == "" && s.Width > 0 {
 				p.VideoBitrate = br
 				p.VideoCodec, p.Width, p.Height = s.CodecName, s.Width, s.Height
-				p.VideoProfile, p.PixFmt = s.Profile, s.PixFmt
+				p.VideoProfile, p.PixFmt, p.FieldOrder = s.Profile, s.PixFmt, s.FieldOrder
 				if a, b, ok := strings.Cut(s.AvgFrameRate, "/"); ok {
 					n, _ := strconv.ParseFloat(a, 64)
 					d, _ := strconv.ParseFloat(b, 64)

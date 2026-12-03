@@ -53,6 +53,8 @@ type Item struct {
 	FSK        *int   `json:"fsk,omitempty"` // manuell gesetzte FSK (nil = aus Metadaten)
 	// CustomTitle: in der Weboberfläche von Hand gesetzter Titel (hat Vorrang).
 	CustomTitle string `json:"custom_title,omitempty"`
+	// Edit: weitere von Hand geänderte Angaben (Jahr, Beschreibung, Darsteller).
+	Edit *Edit `json:"edit,omitempty"`
 	// CustomPoster/CustomBackdrop: in der Weboberfläche hochgeladenes Cover
 	// bzw. Banner (haben Vorrang vor lokalen Bildern und Metadaten).
 	CustomPoster   string `json:"custom_poster,omitempty"`
@@ -74,6 +76,8 @@ type Show struct {
 	FSK       *int   `json:"fsk,omitempty"` // manuell gesetzte FSK
 	// CustomTitle: in der Weboberfläche von Hand gesetzter Titel (hat Vorrang).
 	CustomTitle string `json:"custom_title,omitempty"`
+	// Edit: weitere von Hand geänderte Angaben (Jahr, Beschreibung, Darsteller).
+	Edit *Edit `json:"edit,omitempty"`
 	// CustomPoster/CustomBackdrop: hochgeladenes Cover bzw. Banner (Vorrang).
 	CustomPoster   string `json:"custom_poster,omitempty"`
 	CustomBackdrop string `json:"custom_backdrop,omitempty"`
@@ -81,6 +85,9 @@ type Show struct {
 	// Metadaten-Suche kein Plakat hat (ChannelPosterAt: letzter Versuch).
 	ChannelPoster   string `json:"channel_poster,omitempty"`
 	ChannelPosterAt int64  `json:"channel_poster_at,omitempty"`
+	// ChannelBackdrop: Banner aus den Senderlogos (Senderlisten), wenn weder
+	// hochgeladen noch aus den Metadaten.
+	ChannelBackdrop string `json:"channel_backdrop,omitempty"`
 }
 
 // WatchState per user and file.
@@ -95,6 +102,7 @@ type persisted struct {
 	Files   map[int]*File                 `json:"files"`
 	Shows   map[int]*Show                 `json:"shows"`
 	Watch   map[string]map[int]WatchState `json:"watch"`             // account → file id → state
+	Played  map[string]map[int]int64      `json:"played,omitempty"`  // account → file id → zuletzt gestartet (Unix)
 	Ratings map[string]map[string]float64 `json:"ratings,omitempty"` // account → "movie:12" → eigene Bewertung 1–10
 	Version int                           `json:"version"`
 }
@@ -112,6 +120,9 @@ type Index struct {
 	timer    *time.Timer
 	LastScan time.Time
 	LastErr  []string
+
+	liveMu sync.RWMutex
+	live   map[int]LiveNow // laufendes Programm der Livesender (live.go)
 }
 
 const schemaVersion = 1
@@ -566,6 +577,12 @@ func (ix *Index) Items(q Query) ([]Item, int) {
 			less = watched[a.ID] < watched[b.ID] || (watched[a.ID] == watched[b.ID] && a.ID < b.ID)
 		case "added", "create_time":
 			less = a.AddedAt < b.AddedAt || (a.AddedAt == b.AddedAt && a.ID < b.ID)
+		case "season_desc": // neueste Staffel oben, darin Folge 1, 2, … (TV-Mediathek)
+			if a.Season != b.Season {
+				less = a.Season > b.Season
+			} else {
+				less = a.Episode < b.Episode || (a.Episode == b.Episode && a.ID < b.ID)
+			}
 		case "year", "original_available":
 			less = a.Year < b.Year || (a.Year == b.Year && strings.ToLower(a.SortTitle) < strings.ToLower(b.SortTitle))
 		default:
@@ -762,6 +779,45 @@ func (ix *Index) SetWatch(account string, fileID, pos int) error {
 	}
 	m[fileID] = WatchState{Position: pos, UpdatedAt: time.Now().Unix()}
 	return ix.saveLocked()
+}
+
+// maxPlayed: gemerkte Starts je Konto (die ältesten fallen heraus).
+const maxPlayed = 300
+
+// SetPlayed merkt, wann ein Konto eine Datei zuletzt gestartet hat
+// (Streaming „open“) – auch für Livestreams, die keine Position haben. Die
+// DS-video-Apps springen über last_watched zur zuletzt gespielten Folge bzw.
+// zum zuletzt gesehenen Sender (Android: TVShowEpisodeFragment
+// findLastWatchVideo).
+func (ix *Index) SetPlayed(account string, fileID int) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if ix.data.Played == nil {
+		ix.data.Played = map[string]map[int]int64{}
+	}
+	m := ix.data.Played[account]
+	if m == nil {
+		m = map[int]int64{}
+		ix.data.Played[account] = m
+	}
+	m[fileID] = time.Now().Unix()
+	for len(m) > maxPlayed {
+		oldID, oldT := 0, int64(0)
+		for id, t := range m {
+			if oldID == 0 || t < oldT {
+				oldID, oldT = id, t
+			}
+		}
+		delete(m, oldID)
+	}
+	_ = ix.saveLocked()
+}
+
+// Played: Zeitpunkt des letzten Starts (0 = nie).
+func (ix *Index) Played(account string, fileID int) int64 {
+	ix.mu.RLock()
+	defer ix.mu.RUnlock()
+	return ix.data.Played[account][fileID]
 }
 
 // ClearWatch entfernt die Wiedergabeposition (z.B. „als nicht gesehen markieren“).

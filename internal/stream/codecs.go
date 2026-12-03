@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -19,6 +20,9 @@ import (
 // FFmpeg-Laufs und liefert die RFC-6381-Kennung des Videos (z.B.
 // „hvc1.2.4.L150.90“, „avc1.640029“) – "" wenn nicht ermittelbar.
 func (j *Job) VideoCodecTag(wait time.Duration) string {
+	if j.Decision.Live {
+		return j.liveCodecTag(wait)
+	}
 	if !j.VOD {
 		return ""
 	}
@@ -32,6 +36,26 @@ func (j *Job) VideoCodecTag(wait time.Duration) string {
 				return codecFromTS(b)
 			}
 		} else if b, err := os.ReadFile(j.genFile(g, "init.mp4")); err == nil && len(b) > 0 {
+			if c := codecFromInit(b); c != "" {
+				return c
+			}
+		}
+		if j.finished() || time.Now().After(deadline) {
+			return ""
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// liveCodecTag: Kennung aus dem ersten Segment (MPEG-TS) bzw. init.mp4.
+func (j *Job) liveCodecTag(wait time.Duration) string {
+	deadline := time.Now().Add(wait)
+	for {
+		if j.TS {
+			if b, err := os.ReadFile(filepath.Join(j.Dir, j.segName(0))); err == nil && len(b) > 0 {
+				return codecFromTS(b)
+			}
+		} else if b, err := os.ReadFile(filepath.Join(j.Dir, "init.mp4")); err == nil && len(b) > 0 {
 			if c := codecFromInit(b); c != "" {
 				return c
 			}

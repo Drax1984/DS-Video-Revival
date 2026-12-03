@@ -491,6 +491,9 @@
     if (d.poster) p.src = d.poster; else p.removeAttribute("src");
     $("#dTitle").textContent = d.title;
     const facts = [];
+    // Folge: Serie (zurück) und Nummer
+    if (d.kind === "episode" && d.show_id) facts.push(`<a class="badge backshow" data-backshow="${d.show_id}">← ${esc(d.show || t("Serie"))}</a>`);
+    if (d.kind === "episode" && d.season) facts.push(`<span>${esc(t("Staffel {0}", d.season))}, ${esc(t("Folge {0}", d.episode))}</span>`);
     const year = d.year || (m && m.released ? m.released.slice(0, 4) : "");
     if (d.recorded) facts.push(`<span>${esc(t("Aufgenommen {0}", fmtRec(d.recorded)))}</span>`); else if (year) facts.push(`<span>${esc(year)}</span>`);
     if (d.channel) facts.push(`<span class="badge">${esc(d.channel)}</span>`);
@@ -500,6 +503,7 @@
     if (m && m.imdb_id) facts.push(`<a class="badge imdb" href="https://www.imdb.com/title/${esc(m.imdb_id)}/" target="_blank" rel="noopener">IMDb${m.imdb_rating ? " " + m.imdb_rating.toFixed(1) : ""}</a>`);
     if (m && m.rating) facts.push(`<span class="badge">${m.source === "tvmaze" || m.tvmaze_id ? "TVmaze" : "TMDb"} ${m.rating.toFixed(1)}</span>`);
     $("#dFacts").innerHTML = facts.join("");
+    $$("[data-backshow]", $("#dFacts")).forEach((a) => a.addEventListener("click", () => openDetail("tvshow", +a.dataset.backshow)));
     renderMyRating(d, m);
     $("#dTagline").textContent = (m && m.tagline) || "";
     $("#dSummary").textContent = (m && m.summary) || (m ? "" : t("Keine Metadaten gefunden."));
@@ -510,28 +514,41 @@
     $("#dPeople").innerHTML = ppl.join("");
     $("#dEpisodes").innerHTML = ""; $("#dPlay").innerHTML = ""; $("#dFiles").innerHTML = ""; $("#dTech").textContent = "";
     if (d.kind === "tvshow") renderEpisodes(d); else renderFiles(d.files, d.title);
-    $("#dAdmin").hidden = !(me && me.admin) || d.kind === "episode";
+    $("#dAdmin").hidden = !(me && me.admin);
+    $("#dAssignBox").hidden = d.kind === "episode"; // Zuordnen und FSK gelten für Filme und Serien
     if (me && me.admin) { renderFskSelect(d); renderTitleEdit(d); renderImageEdit(d); renderDelete(d); }
     $("#assignForm").reset(); // keine Eingabe vom zuvor geöffneten Titel übernehmen
     $("#assignMsg").textContent = m ? t("Aktuell: {0}", [m.imdb_id ? "IMDb " + m.imdb_id : "", m.tmdb_id ? "TMDb " + m.tmdb_id : "", t("Quelle {0}", m.source || "?")].filter(Boolean).join(", ") + (m.locked ? " " + t("(manuell)") : "")) : t("Kein Treffer – IMDb-ID (tt…) eintragen.");
     $("#detail").hidden = false;
     $("#dClose").focus();
+    return d;
   }
 
-  // Titel von Hand ändern (gilt auch in den DS-video-Apps)
+  // Angaben von Hand: Titel, Jahr, Beschreibung, Darsteller (gelten auch in
+  // den DS-video- und Jellyfin-Apps). Die Felder zeigen die aktuellen Werte;
+  // unverändert gespeicherte bleiben automatisch (der Server vergleicht).
   function renderTitleEdit(d) {
-    $("#dTitleIn").value = d.custom_title || d.title || "";
-    $("#dTitleMsg").textContent = d.custom_title ? t("von Hand gesetzt") : t("automatisch (Dateiname bzw. Metadaten)");
-    const save = async (title) => {
+    const a = d.auto || {}, e = d.edit || {};
+    $("#dTitleIn").value = d.custom_title || a.title || d.title || "";
+    $("#dYearIn").value = e.year || a.year || "";
+    $("#dSummaryIn").value = e.summary || a.summary || "";
+    $("#dActorsIn").value = (e.actors || a.actors || []).join(", ");
+    const manual = [d.custom_title && t("Titel"), e.year && t("Jahr"), e.summary && t("Beschreibung"), e.actors && e.actors.length && t("Darsteller")].filter(Boolean);
+    $("#dTitleMsg").textContent = manual.length ? t("Von Hand: {0}", manual.join(", ")) : t("automatisch (Dateiname bzw. Metadaten)");
+    const save = async (body) => {
       try {
-        const r = await api("title", { method: "POST", body: JSON.stringify({ kind: d.kind, id: d.id, title }) });
-        d.title = r.title; d.custom_title = r.custom_title;
-        $("#dTitle").textContent = r.title; renderTitleEdit(d); $("#dTitleMsg").textContent = t("Gespeichert.");
-        const e = lib.find((x) => x.id === d.id && x.kind === d.kind); if (e) { e.title = r.title; renderGrid(); }
-      } catch (e) { $("#dTitleMsg").textContent = t(e.message); }
+        await api("edit", { method: "POST", body: JSON.stringify(Object.assign({ kind: d.kind, id: d.id }, body)) });
+        const r = await openDetail(d.kind, d.id); // alles neu zeigen (Titel, Jahr, Beschreibung, Folgen)
+        const e2 = lib.find((x) => x.id === d.id && x.kind === d.kind); if (e2 && r) { e2.title = r.title; renderGrid(); }
+        $("#dTitleMsg").textContent = t("Gespeichert.") + " " + $("#dTitleMsg").textContent;
+      } catch (err) { $("#dTitleMsg").textContent = t(err.message); }
     };
-    $("#titleForm").onsubmit = (ev) => { ev.preventDefault(); save($("#dTitleIn").value.trim()); };
-    $("#dTitleReset").onclick = () => save("");
+    $("#titleForm").onsubmit = (ev) => {
+      ev.preventDefault();
+      save({ title: $("#dTitleIn").value.trim(), year: +$("#dYearIn").value || 0, summary: $("#dSummaryIn").value,
+        actors: $("#dActorsIn").value.split(",").map((x) => x.trim()).filter(Boolean) });
+    };
+    $("#dTitleReset").onclick = () => save({ title: "", year: 0, summary: "", actors: [] });
   }
 
   // Cover und Banner von Hand (gelten auch in den DS-video- und Jellyfin-Apps)
@@ -668,7 +685,7 @@
     const tech = [];
     if (pr0.width) tech.push(t("Auflösung: {0}", `${pr0.width}×${pr0.height}${resLabel(pr0.width, pr0.height)}`));
     const total = files.reduce((a, x) => a + (x.size || 0), 0);
-    tech.push(t("Dateigröße: {0}", fmtSize(f.size) + (files.length > 1 ? " " + t("({0} Dateien, zusammen {1})", files.length, fmtSize(total)) : "")));
+    if (total > 0) tech.push(t("Dateigröße: {0}", fmtSize(f.size) + (files.length > 1 ? " " + t("({0} Dateien, zusammen {1})", files.length, fmtSize(total)) : ""))); // Livestreams: keine Größe
     return tech.join(" · ");
   }
   function resLabel(w, h) {
@@ -681,11 +698,13 @@
   function renderEpisodes(d) {
     const seasons = {};
     (d.episodes || []).forEach((e) => (seasons[e.season] = seasons[e.season] || []).push(e));
-    $("#dEpisodes").innerHTML = Object.keys(seasons).sort((a, b) => (d.newest_first ? b - a : a - b)).map((s) => `<div class="season"><h4>${esc(t("Staffel {0}", s))}</h4>${seasons[s].map((e) => {
+    // Senderliste (d.list): nur die Namen der Sender, ohne Staffel und Nummer
+    $("#dEpisodes").innerHTML = Object.keys(seasons).sort((a, b) => (d.newest_first ? b - a : a - b)).map((s) => `<div class="season">${d.list ? "" : `<h4>${esc(t("Staffel {0}", s))}</h4>`}${seasons[s].map((e) => {
       const f = (e.files || [])[0];
-      return `<div class="ep">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy">` : ""}<div class="eb"><div class="et">${e.episode}. ${esc(e.title || t("Folge {0}", e.episode))}</div>${e.summary ? `<p class="es">${esc(e.summary)}</p>` : ""}${f ? `<p class="etech">${esc(fileTech(e.files))}</p>` : ""}${f && f.position > 30 ? `<p>${esc(t("Gesehen bis {0}", fmtTime(f.position)))}</p>` : ""}</div>${f ? `<button data-play="${f.id}" data-start="${f.position > 30 ? f.position : 0}" data-title="${esc(d.title + " – S" + e.season + "E" + e.episode)}">▶</button>` : ""}</div>`;
+      return `<div class="ep">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy">` : ""}<div class="eb"><div class="et">${d.list ? "" : e.episode + ". "}${esc(e.title || t("Folge {0}", e.episode))}</div>${e.summary ? `<p class="es">${esc(e.summary)}</p>` : ""}${f ? `<p class="etech">${esc(fileTech(e.files))}</p>` : ""}${f && f.position > 30 ? `<p>${esc(t("Gesehen bis {0}", fmtTime(f.position)))}</p>` : ""}</div>${me && me.admin ? `<button class="secondary epedit" data-epedit="${e.id}" title="${esc(t("Angaben der Folge bearbeiten"))}" aria-label="${esc(t("Angaben der Folge bearbeiten"))}">✎</button>` : ""}${f ? `<button data-play="${f.id}" data-start="${f.position > 30 ? f.position : 0}" data-title="${esc(d.title + " – " + (d.list ? e.title : "S" + e.season + "E" + e.episode))}">▶</button>` : ""}</div>`;
     }).join("")}</div>`).join("") || `<p class="muted">${esc(t("Keine Folgen."))}</p>`;
     $$("[data-play]", $("#dEpisodes")).forEach((b) => b.addEventListener("click", () => play(+b.dataset.play, +b.dataset.start, b.dataset.title)));
+    $$("[data-epedit]", $("#dEpisodes")).forEach((b) => b.addEventListener("click", () => openDetail("episode", +b.dataset.epedit)));
   }
 
   $("#dClose").addEventListener("click", () => { $("#detail").hidden = true; });
@@ -999,16 +1018,37 @@
   function aboFromDom(i) {
     const el = $(`.mtabo[data-i="${i}"]`), a = mt.abos[i];
     if (!el) return a;
-    el.querySelectorAll("[data-f]").forEach((x) => { const k = x.dataset.f; a[k] = x.type === "number" ? (+x.value || 0) : x.value.trim(); });
+    el.querySelectorAll("[data-f]").forEach((x) => { const k = x.dataset.f; a[k] = x.type === "number" ? (+x.value || 0) : x.type === "password" ? x.value : x.value.trim(); });
     return a;
   }
   function renderAbos() {
     const st = (mt.status && mt.status.abos) || {};
     $("#mtAbos").innerHTML = mt.abos.map((a, i) => {
       const s = st[a.id] || {};
-      const info = s.error ? `<span class="err">${esc(s.error)}</span>` : (a.id ? esc(t("{0} Sendungen", s.count ?? 0)) : esc(t("neu – nach dem Speichern")));
+      const info = s.error ? `<span class="err">${esc(t(s.error))}</span>` : (a.id ? esc(a.playlist ? t("{0} Sender, {1} mit Logo", s.count ?? 0, s.logos ?? 0) : t("{0} Sendungen", s.count ?? 0)) : esc(t("neu – nach dem Speichern")));
+      const epg = a.id && s.live ? `<span class="muted">${esc(t("{0} mit laufendem Programm", s.epg ?? 0))}</span>` : "";
+      const eerr = a.id && s.epg_error && (s.epg ?? 0) < (s.live ?? 0) ? `<span class="err">${esc(t("Programm: {0}", s.epg_error))}</span>` : "";
+      if (a.playlist) {
+        const lerr = a.id && s.logo_error && (s.logos ?? 0) < (s.count ?? 0) ? `<span class="err">${esc(t("Logos: {0}", s.logo_error))}</span>` : "";
+        return `<div class="mtabo" data-i="${i}">
+      <div class="row wrap"><strong>${esc(a.name || a.topic)}</strong><span class="muted">${esc(t("Senderliste „{0}“", a.topic))}</span><span class="muted">${info}</span>${epg}${lerr}${eerr}</div>
+      <div class="row wrap">
+        <label>${esc(t("Name der Serie"))} <input data-f="name" value="${esc(a.name || "")}" maxlength="80" placeholder="${esc(a.topic)}"></label>
+        <label>${esc(t("Name enthält"))} <input data-f="title" value="${esc(a.title || "")}" maxlength="80" placeholder="${esc(t("leer = alle"))}"></label>
+        <button type="button" class="secondary small" data-relist>${esc(t("Liste ersetzen"))}</button><input type="file" data-relistfile hidden>
+        <button type="button" class="secondary small" data-del>${esc(t("Entfernen"))}</button>
+      </div>
+      <div class="muted small rcvhead">${esc(t("Receiver-Weboberfläche (OpenWebif):"))} ${esc(t("Für Programm und Picons der Sender, die vom Receiver kommen. Rechner leer = aus den Stream-Adressen der Liste, Port leer = 80."))}</div>
+      <div class="row wrap">
+        <label>${esc(t("Rechner"))} <input data-f="receiver_host" value="${esc(a.receiver_host || "")}" maxlength="100" placeholder="${esc(t("aus der Liste"))}" spellcheck="false" autocomplete="off"></label>
+        <label>${esc(t("Port"))} <input data-f="receiver_port" type="number" min="1" max="65535" class="num" value="${a.receiver_port || ""}" placeholder="80"></label>
+        <label>${esc(t("Benutzer"))} <input data-f="receiver_user" value="${esc(a.receiver_user || "")}" maxlength="64" placeholder="${esc(t("optional"))}" spellcheck="false" autocomplete="off"></label>
+        <label>${esc(t("Passwort"))} <input data-f="receiver_pass" type="password" value="${esc(a.receiver_pass || "")}" maxlength="128" placeholder="${esc(t("optional"))}" autocomplete="new-password"></label>
+        <button type="button" class="secondary small" data-rcvtest>${esc(t("Verbindung testen"))}</button>
+      </div><p class="small" data-rcvres hidden></p></div>`;
+      }
       return `<div class="mtabo" data-i="${i}">
-      <div class="row wrap"><strong>${esc(a.topic)}</strong><span class="muted">${esc(a.channel || t("alle Sender"))}</span><span class="muted">${info}</span></div>
+      <div class="row wrap"><strong>${esc(a.topic)}</strong><span class="muted">${esc(a.channel || t("alle Sender"))}</span><span class="muted">${info}</span>${epg}${eerr}</div>
       <div class="row wrap">
         <label>${esc(t("Name der Serie"))} <input data-f="name" value="${esc(a.name || "")}" maxlength="80" placeholder="${esc(a.topic)}"></label>
         <label>${esc(t("Titel enthält"))} <input data-f="title" value="${esc(a.title || "")}" maxlength="80" placeholder="${esc(t("leer = alle"))}"></label>
@@ -1016,10 +1056,51 @@
         <label>${esc(t("Nur letzte Tage"))} <input data-f="max_days" type="number" min="0" max="3650" class="num" value="${a.max_days || ""}" placeholder="${esc(t("alle"))}"></label>
         <button type="button" class="secondary small" data-del>${esc(t("Entfernen"))}</button>
       </div></div>`;
-    }).join("") || `<p class="muted">${esc(t("Noch keine Abos – unten nach einer Sendung suchen und „Abonnieren“ wählen."))}</p>`;
+    }).join("") || `<p class="muted">${esc(t("Noch keine Abos – unten nach einer Sendung suchen und „Abonnieren“ wählen oder eine Senderliste hochladen."))}</p>`;
     $$("#mtAbos .mtabo").forEach((el) => {
       const i = +el.dataset.i;
       el.querySelectorAll("[data-f]").forEach((x) => x.addEventListener("input", () => { $("#mtMsg").textContent = t("Noch nicht gespeichert."); }));
+      const host = el.querySelector('[data-f="receiver_host"]');
+      if (host) {
+        // eingefügte Adresse („http://root:pw@192.168.178.20:8080“) auf die Felder verteilen
+        host.addEventListener("change", () => {
+          const v = host.value.trim();
+          if (!/^https?:\/\//i.test(v)) return;
+          let u;
+          try { u = new URL(v); } catch (e) { return; }
+          const f = (k) => el.querySelector(`[data-f="${k}"]`);
+          host.value = u.hostname.replace(/^\[|\]$/g, "");
+          if (u.port) f("receiver_port").value = u.port;
+          if (u.username) { f("receiver_user").value = decodeURIComponent(u.username); f("receiver_pass").value = decodeURIComponent(u.password); }
+        });
+        const tb = el.querySelector("[data-rcvtest]"), res = el.querySelector("[data-rcvres]");
+        tb.addEventListener("click", async () => {
+          const a = aboFromDom(i);
+          res.hidden = false; res.className = "small muted"; res.textContent = t("Prüfe …"); tb.disabled = true;
+          try {
+            const r = await api("mediathek/receivertest", { method: "POST", body: JSON.stringify({ id: a.id || "", playlist: a.playlist || "",
+              receiver_host: a.receiver_host || "", receiver_port: a.receiver_port || 0, receiver_user: a.receiver_user || "", receiver_pass: a.receiver_pass || "" }) });
+            res.className = "small " + (r.ok ? "ok" : "err"); res.textContent = r.ok ? r.message : r.error;
+          } catch (e) { res.className = "small err"; res.textContent = t("Fehler: {0}", t(e.message)); }
+          tb.disabled = false;
+        });
+      }
+      const re = el.querySelector("[data-relist]"), reFile = el.querySelector("[data-relistfile]");
+      if (re) {
+        re.addEventListener("click", () => reFile.click());
+        reFile.addEventListener("change", async () => {
+          const file = reFile.files && reFile.files[0];
+          if (!file) return;
+          $("#mtMsg").textContent = t("Wird hochgeladen…");
+          try {
+            const r = await uploadList(file);
+            mt.abos.forEach((_, j) => aboFromDom(j));
+            mt.abos[i].playlist = r.playlist; mt.abos[i].topic = listTopic(file.name);
+            saveMediathek(t("Liste ersetzt – {0}. Abgleich läuft …", listCount(r)));
+          } catch (e) { $("#mtMsg").textContent = t("Fehler: {0}", t(e.message)); }
+          reFile.value = "";
+        });
+      }
       el.querySelector("[data-del]").addEventListener("click", () => {
         const a = aboFromDom(i);
         if (!window.confirm(t("Abo „{0}“ entfernen? Seine Folgen verschwinden nach dem Speichern.", a.name || a.topic))) return;
@@ -1030,7 +1111,8 @@
   async function saveMediathek(msg) {
     const f = $("#mtForm");
     mt.abos.forEach((_, i) => aboFromDom(i));
-    const abos = mt.abos.map((a) => ({ id: a.id || "", name: a.name || "", topic: a.topic, channel: a.channel || "", title: a.title || "", min_minutes: a.min_minutes || 0, max_days: a.max_days || 0 }));
+    const abos = mt.abos.map((a) => ({ id: a.id || "", name: a.name || "", topic: a.topic, channel: a.channel || "", title: a.title || "", min_minutes: a.min_minutes || 0, max_days: a.max_days || 0, playlist: a.playlist || "",
+      receiver_host: a.receiver_host || "", receiver_port: a.receiver_port || 0, receiver_user: a.receiver_user || "", receiver_pass: a.receiver_pass || "" }));
     try {
       await api("mediathek", { method: "POST", body: JSON.stringify({ enabled: f.enabled.checked, title: f.title.value.trim(), quality: f.quality.value, keep_versions: f.keep_versions.checked, abos }) });
       $("#mtMsg").textContent = msg || t("Gespeichert – Abgleich läuft …");
@@ -1062,6 +1144,30 @@
       b.replaceWith(Object.assign(document.createElement("span"), { className: "muted", textContent: t("abonniert") }));
       saveMediathek(t("„{0}“ abonniert – Abgleich läuft …", h.topic));
     }));
+  });
+  // Senderliste (M3U/M3U8): Datei roh hochladen, dann als Abo speichern.
+  const listTopic = (fn) => (fn || "").replace(/\.m3u8?$/i, "").trim().slice(0, 80) || t("Senderliste");
+  const listCount = (r) => [t("{0} Sender", r.count), r.skipped ? t("{0} ohne http/https-Adresse oder doppelt übersprungen", r.skipped) : "",
+    r.cut ? t("{0} über der Grenze von {1} weggelassen", r.cut, r.max) : ""].filter(Boolean).join(", ");
+  async function uploadList(file) {
+    if (file.size > 16 * 1024 * 1024) throw new Error("Datei zu groß (höchstens 16 MB)");
+    return api("mediathek/playlist", { method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" } });
+  }
+  $("#mtList").addEventListener("submit", async (ev) => {
+    ev.preventDefault();
+    const f = ev.currentTarget, file = f.file.files && f.file.files[0];
+    if (!file) { $("#mtListMsg").textContent = t("Bitte eine Datei wählen."); return; }
+    $("#mtListMsg").textContent = t("Wird hochgeladen…");
+    let r;
+    try { r = await uploadList(file); } catch (e) { $("#mtListMsg").textContent = t("Fehler: {0}", t(e.message)); return; }
+    const topic = listTopic(file.name), name = f.name.value.trim();
+    mt.abos.forEach((_, i) => aboFromDom(i));
+    mt.abos.push({ id: "", name, topic, channel: "", title: "", min_minutes: 0, max_days: 0, playlist: r.playlist });
+    if (!$("#mtForm").enabled.checked) $("#mtForm").enabled.checked = true;
+    renderAbos();
+    $("#mtListMsg").textContent = t("„{0}“ hochgeladen – {1}.", name || topic, listCount(r));
+    f.reset();
+    saveMediathek(t("„{0}“ hochgeladen – Abgleich läuft …", name || topic));
   });
   $("#mtReload").addEventListener("click", async () => {
     try { await api("mediathek/refresh", { method: "POST" }); } catch (e) { /* Anzeige folgt */ }

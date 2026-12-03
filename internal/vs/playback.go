@@ -98,12 +98,34 @@ func streamOpen(c *Ctx) {
 		webapi.Fail(c.W, webapi.ErrVSNoStreamFormat)
 		return
 	}
-	if stream.IsRemoteHLS(f.Source()) {
+	if f.ID < stream.ProducedBase {
+		c.Lib.SetPlayed(c.Sess.Account, f.ID) // last_watched: zurück zur zuletzt gespielten Folge bzw. zum Sender
+	}
+	if LiveListEntry(f) && format == "raw" && tvApp(c) {
+		// DS video für Android TV fordert „raw“ an (Container unbekannt, kein
+		// „support_transcode“) und gibt den Strom dann an einen fremden Player
+		// (needOpenThirdPartyPlayer) – der Player des Fernsehers scheiterte am
+		// MPEG-TS des Receivers („Video kann nicht abgespielt werden“, Feldtest
+		// 0.7.0-0017). Die App nimmt das Format aus der Antwort: Mit „hls“
+		// spielt ihr eigener Player (HlsRendererBuilder) die Live-HLS-Liste.
+		format = "hls"
+	}
+	if LiveListEntry(f) && format != "raw" {
+		openLive(c, f, format, op)
+		return
+	}
+	if stream.IsRemoteHLS(f.Source()) || f.IsListEntry() {
 		// Livestream bzw. HLS-Sendung der Mediathek: die App bekommt die Liste
 		// des Senders (stream → ServeRaw) und spielt sie selbst, ohne FFmpeg.
+		// Sender einer Senderliste ebenso, auch ohne „.m3u8“ in der Adresse
+		// (HLS wird am Inhalt erkannt, sonst z.B. MPEG-TS unverändert).
 		st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Source(), format, op.Device)
 		c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
-		log.Printf("streaming: %s öffnet %q (%s, Gerät %q) → HLS des Senders, unverändert", c.Sess.Account, logName(c, f), format, op.Device)
+		how := "HLS des Senders, unverändert"
+		if !stream.IsRemoteHLS(f.Source()) {
+			how = "Senderliste, unverändert durchgereicht"
+		}
+		log.Printf("streaming: %s öffnet %q (%s, Gerät %q) → %s", c.Sess.Account, logName(c, f), format, op.Device, how)
 		webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
 		return
 	}
@@ -228,6 +250,62 @@ func streamOpen(c *Ctx) {
 	c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
 	log.Printf("streaming: %s öffnet %q (%s, Gerät %q, UA %q) → %s (%s)", c.Sess.Account, logName(c, f), format, op.Device,
 		truncateUA(c.Req.HTTP.UserAgent()), d.Mode, d.Reason)
+	webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
+}
+
+// iosApp: Anfrage von DS video für iPhone/iPad
+// („Synology-DS_video_3.4.5_iPhone_iOS_27.2.1 (iPhone; iOS 27.2.1)“).
+func iosApp(c *Ctx) bool {
+	ua := c.Req.HTTP.UserAgent()
+	return strings.HasPrefix(ua, "Synology-DS_video") && (strings.Contains(ua, "iPhone") || strings.Contains(ua, "iPad") || strings.Contains(ua, "iOS"))
+}
+
+// tvApp: Anfrage von DS video für Android TV (User-Agent „TV DS video …“).
+func tvApp(c *Ctx) bool {
+	return strings.HasPrefix(c.Req.HTTP.UserAgent(), "TV DS video")
+}
+
+// LiveListEntry: Livestream einer Senderliste, der keine HLS-Liste ist
+// (z.B. MPEG-TS vom Sat-Receiver) – läuft als Live-HLS über FFmpeg
+// (Bild unverändert, Ton AAC), weil iPhone/iPad nur HLS spielen.
+func LiveListEntry(f library.File) bool {
+	return f.IsListEntry() && f.IsLive() && !stream.IsRemoteHLS(f.Source())
+}
+
+// openLive: Livestream einer Senderliste als Live-HLS starten.
+func openLive(c *Ctx, f library.File, format string, op openParams) {
+	if c.S.HLS == nil || c.S.HLS.FFmpeg == "" {
+		c.S.Rec.Record(c.Req.API, c.Req.Version, c.Req.Method, "Livestream braucht FFmpeg", nil)
+		webapi.Fail(c.W, webapi.ErrVSNoStreamFormat)
+		return
+	}
+	p := f.Probe // ohne eigene Analyse: startet schneller
+	caps := capsFromRequest(c, op.Device)
+	d := stream.LiveDecision(p, caps)
+	want := -1
+	if op.AudioTrack != nil {
+		want = *op.AudioTrack
+	}
+	audio := stream.LiveAudio(p, want)
+	for _, old := range c.S.Conns().JobsOf(c.Sess.Key) { // ein Gerät, ein Sender (Tuner frei)
+		if _, ok := c.S.HLS.Get(old); ok {
+			c.S.HLS.Stop(old)
+			c.S.Conns().Forget(old)
+		}
+	}
+	st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Source(), format, op.Device)
+	job, err := c.S.HLS.StartLive(c.Sess.Account, f.Source(), d, audio)
+	if err != nil {
+		c.S.Streams.Close(st.ID, c.Sess.Account)
+		log.Printf("streaming: Livestream %q nicht gestartet: %v", logName(c, f), err)
+		c.S.Rec.Record(c.Req.API, c.Req.Version, c.Req.Method, "Livestream fehlgeschlagen: "+err.Error(), nil)
+		webapi.Fail(c.W, webapi.ErrVSNoStreamFormat)
+		return
+	}
+	c.S.Streams.Attach(st.ID, job.ID)
+	c.S.Conns().Play(c.Sess.Key, job.ID, "")
+	c.S.Conns().Play(c.Sess.Key, "", playTitle(c, f))
+	log.Printf("streaming: %s öffnet %q (%s, Gerät %q) → %s", c.Sess.Account, logName(c, f), format, op.Device, d.Reason)
 	webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
 }
 
@@ -423,11 +501,12 @@ func trackInfo(c *Ctx) {
 	if pr == nil {
 		pr = &library.Probe{}
 	}
-	video := []map[string]any{}
-	if pr.VideoCodec != "" {
-		video = append(video, map[string]any{"codec": pr.VideoCodec, "profile": pr.VideoProfile, "pix_fmt": pr.PixFmt,
-			"width": pr.Width, "height": pr.Height, "bitrate": pr.VideoBitrate, "frame_rate": pr.FrameRate})
-	}
+	// Immer genau eine Videospur: Die TV-App liest ohne Prüfung video[0]
+	// (TrackInfoVo.getVideo, PlayControlHelper) und stürzte bei leerer Liste
+	// ab – Livestreams sind nicht analysiert (Feldtest 0.7.0-0016, Android TV:
+	// Detailseite, dann Neustart der App ohne Streaming-Aufruf).
+	video := []map[string]any{{"codec": pr.VideoCodec, "profile": pr.VideoProfile, "pix_fmt": pr.PixFmt,
+		"width": pr.Width, "height": pr.Height, "bitrate": pr.VideoBitrate, "frame_rate": pr.FrameRate}}
 	audio := []map[string]any{}
 	for _, t := range pr.AudioTracks {
 		audio = append(audio, map[string]any{"id": strconv.Itoa(t.Index), "codec": t.Codec, "profile": t.Profile,
@@ -470,7 +549,7 @@ func fileDownload(c *Ctx) {
 		_, _ = c.W.Write([]byte(`{"error":{"code":100},"success":false}`))
 		return
 	}
-	if stream.IsRemoteHLS(f.Source()) {
+	if stream.IsRemoteHLS(f.Source()) || f.IsLive() {
 		log.Printf("download: %q ist ein Livestream bzw. eine HLS-Liste – nicht herunterladbar", logName(c, f))
 		c.W.Header().Set("Content-Type", "application/json")
 		c.W.WriteHeader(http.StatusNotFound)

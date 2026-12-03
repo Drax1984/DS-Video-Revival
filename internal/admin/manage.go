@@ -67,6 +67,67 @@ func (h *Handler) setTitle(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	writeJSON(w, map[string]any{"ok": true, "title": title, "custom_title": t})
 }
 
+// setEdit: POST {kind, id, title, year, summary, actors[]} – Angaben von Hand
+// für Filme, Serien und Folgen (auch TV-Mediathek). Leere Felder bzw. Werte
+// gleich den automatischen = automatisch. Gilt in Weboberfläche, DS-video-
+// und Jellyfin-Apps und bleibt bei neuen Metadaten und Abgleichen erhalten.
+func (h *Handler) setEdit(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	if r.Method != http.MethodPost {
+		jsonErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	var req struct {
+		Kind    string   `json:"kind"`
+		ID      int      `json:"id"`
+		Title   string   `json:"title"`
+		Year    int      `json:"year"`
+		Summary string   `json:"summary"`
+		Actors  []string `json:"actors"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	switch {
+	case utf8.RuneCountInString(strings.TrimSpace(req.Title)) > 200:
+		jsonErr(w, http.StatusBadRequest, "Titel zu lang (höchstens 200 Zeichen)")
+		return
+	case req.Year != 0 && (req.Year < 1870 || req.Year > time.Now().Year()+5):
+		jsonErr(w, http.StatusBadRequest, "Jahr ungültig")
+		return
+	case utf8.RuneCountInString(req.Summary) > 10000:
+		jsonErr(w, http.StatusBadRequest, "Beschreibung zu lang (höchstens 10000 Zeichen)")
+		return
+	case len(req.Actors) > 100:
+		jsonErr(w, http.StatusBadRequest, "Zu viele Darsteller (höchstens 100)")
+		return
+	}
+	if !h.S.Lib.SetEdit(req.Kind, req.ID, library.EditInput{Title: req.Title, Year: req.Year, Summary: req.Summary, Actors: req.Actors}) {
+		http.NotFound(w, r)
+		return
+	}
+	var title, custom string
+	var info *library.Meta
+	var auto library.Auto
+	var edit *library.Edit
+	if req.Kind == "tvshow" {
+		sh, _ := h.S.Lib.Show(req.ID)
+		title, custom, info, auto, edit = sh.DisplayTitle(), sh.CustomTitle, sh.Info(), sh.AutoInfo(), sh.Edit
+	} else {
+		it, _ := h.S.Lib.Item(req.ID)
+		title, custom, info, auto, edit = it.DisplayTitle(), it.CustomTitle, it.Info(), it.AutoInfo(), it.Edit
+		if it.Kind == "episode" {
+			title = it.EpisodeTitle()
+		}
+	}
+	what := "geändert"
+	if custom == "" && edit == nil {
+		what = "zurückgesetzt (automatisch)"
+	}
+	log.Printf("admin: Angaben von %s %d %s – „%s“ (%s)", req.Kind, req.ID, what, title, sess.Account)
+	writeJSON(w, map[string]any{"ok": true, "title": title, "custom_title": custom, "meta": info, "auto": auto, "edit": edit})
+}
+
 // recycleDir: Papierkorb des freigegebenen Ordners (/volumeX/share/#recycle),
 // sofort nutzbar nur, wenn er in DSM aktiviert ist (Ordner vorhanden).
 func recycleDir(p string) (string, string, bool) {

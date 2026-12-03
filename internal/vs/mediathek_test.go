@@ -196,11 +196,10 @@ func TestMediathekOrder(t *testing.T) {
 	cfg := *s.Cfg()
 	cfg.Mediathek = config.Mediathek{Enabled: true}
 	s.SetCfg(cfg)
-	now := time.Now().Unix()
 	var es []library.MediathekEntry
 	for i := 1; i <= 3; i++ {
 		es = append(es, library.MediathekEntry{Abo: "a1", Show: "tagesschau", Key: fmt.Sprintf("k%d", i), Channel: "ARD",
-			Title: fmt.Sprintf("tagesschau %d", i), Time: now - int64(4-i)*86400, Duration: 900, URL: "https://cdn.example.org/" + strconv.Itoa(i) + ".mp4",
+			Title: fmt.Sprintf("tagesschau %d", i), Time: time.Date(2026, 3, i, 20, 0, 0, 0, time.Local).Unix(), Duration: 900, URL: "https://cdn.example.org/" + strconv.Itoa(i) + ".mp4",
 			Website: "https://example.org/" + strconv.Itoa(i)})
 	}
 	s.Lib.SyncMediathek(config.MediathekLibraryID, es, map[string]bool{"a1": true}, map[string]bool{"a1": true})
@@ -222,16 +221,15 @@ func TestMediathekOrder(t *testing.T) {
 		"limit": {"1000"}, "additional": {`["watched_ratio","file","backdrop_mtime","poster_mtime"]`}})
 	var got []string
 	var newest map[string]any
-	for i, e := range r["data"].(map[string]any)["episodes"].([]any) {
+	for _, e := range r["data"].(map[string]any)["episodes"].([]any) {
 		em := e.(map[string]any)
 		got = append(got, fmt.Sprint(em["episode"], "=", em["tagline"]))
-		if i == 0 {
+		if em["tagline"] == "tagesschau 3" {
 			newest = em
 		}
 	}
-	// die neueste Sendung ist Folge 1: Apps, die selbst nach Folgennummer
-	// sortieren (DS video), zeigen sie oben
-	if strings.Join(got, ",") != "1=tagesschau 3,2=tagesschau 2,3=tagesschau 1" {
+	// Staffel = Jahr, Folgen ab 1 in Sendefolge (Feldtest 0.7.0-0016)
+	if strings.Join(got, ",") != "1=tagesschau 1,2=tagesschau 2,3=tagesschau 3" {
 		t.Fatalf("Reihenfolge: %v", got)
 	}
 	if add := newest["additional"].(map[string]any); add["poster_mtime"] == nil {
@@ -275,5 +273,177 @@ func TestMediathekLivestream(t *testing.T) {
 	}
 	if st, _ := s.Streams.Get(id, "anna"); st.HLSJob != "" {
 		t.Fatal("FFmpeg gestartet")
+	}
+}
+
+// TestSenderliste: Sender einer hochgeladenen Senderliste – in den Apps mit
+// Namen statt „S01E07“ (Staffel/Folge 0, Reihenfolge der Liste); MPEG-TS
+// vom Receiver: „raw“ unverändert durchgereicht, HLS-Wunsch (iPhone) als
+// Live-HLS (Bild in Vollbildern als H.264, ohne vorherige Analyse); keine
+// Wiedergabeposition.
+func TestSenderliste(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg fehlt")
+	}
+	dir0 := t.TempDir()
+	src := filepath.Join(dir0, "sender.ts")
+	if out, err := exec.Command(ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25",
+		"-f", "lavfi", "-i", "sine=sample_rate=48000", "-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-pix_fmt", "yuv420p",
+		"-c:a", "mp2", "-f", "mpegts", src).CombinedOutput(); err != nil {
+		t.Skipf("Testsender: %v %s", err, out)
+	}
+	tsData, _ := os.ReadFile(src)
+	box := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		chunk := len(tsData) / 120 / 188 * 188 // Echtzeit: 12 s in 120 Teilen
+		for i := 0; i < len(tsData); i += chunk {
+			if _, err := w.Write(tsData[i:min(i+chunk, len(tsData))]); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer box.Close()
+	ts, _, dir := newTestServer(t, "local")
+	s := ts.Config.Handler.(*Server)
+	s.HLS = stream.NewHLSManager(ff, filepath.Join(dir, "hls"), 2)
+	defer s.HLS.StopAll()
+	if fp, err := exec.LookPath("ffprobe"); err == nil {
+		s.FFprobe = fp
+	}
+	cfg := *s.Cfg()
+	cfg.Mediathek = config.Mediathek{Enabled: true}
+	s.SetCfg(cfg)
+	now := time.Now().Unix()
+	var es []library.MediathekEntry
+	for i, n := range []string{"Das Erste HD", "ZDF HD", "Pro 7 HD"} {
+		es = append(es, library.MediathekEntry{Abo: "a1", Show: "Live-TV", Key: "l" + strconv.Itoa(i), Title: n, Season: 1, Episode: i + 1,
+			Time: now - int64(i), URL: box.URL + "/1:0:19:" + strconv.Itoa(i) + ":0:0:0:", Live: true, List: true})
+	}
+	s.Lib.SyncMediathek(config.MediathekLibraryID, es, map[string]bool{"a1": true}, map[string]bool{"a1": true})
+	shows, _ := s.Lib.Shows(nil, 0, 0)
+	sid := login(t, ts.URL)
+	r := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.TVShowEpisode"}, "version": {"1"}, "method": {"list"}, "_sid": {sid},
+		"tvshow_id": {strconv.Itoa(shows[0].ID)}, "additional": {`["file"]`}})
+	eps := r["data"].(map[string]any)["episode"].([]any)
+	var names []string
+	for _, e := range eps {
+		m := e.(map[string]any)
+		if m["season"] != 0.0 || m["episode"] != 0.0 {
+			t.Fatalf("Staffel/Folge: %v", m)
+		}
+		names = append(names, m["tagline"].(string))
+		// Laufzeit ≠ 0: sonst gilt jedes Zurückgehen als „zu Ende gesehen“ (Nächstes Video?)
+		if d := m["additional"].(map[string]any)["file"].([]any)[0].(map[string]any)["duration"]; d != "24:00:00" {
+			t.Fatalf("Laufzeit: %v", d)
+		}
+	}
+	if strings.Join(names, "|") != "Das Erste HD|ZDF HD|Pro 7 HD" {
+		t.Fatalf("Sender: %v", names)
+	}
+	// DS video für iPhone/iPad: Platz in der Liste als Folge (findet so den
+	// zuletzt gesehenen Sender)
+	form := url.Values{"api": {"SYNO.VideoStation2.TVShowEpisode"}, "version": {"1"}, "method": {"list"}, "_sid": {sid},
+		"tvshow_id": {strconv.Itoa(shows[0].ID)}, "additional": {`["file"]`}}
+	req, _ := http.NewRequest("POST", ts.URL+"/webapi/entry.cgi", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "Synology-DS_video_3.4.5_iPhone_iOS_27.2.1 (iPhone; iOS 27.2.1)")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ios map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&ios)
+	resp.Body.Close()
+	var nums []string
+	for _, e := range ios["data"].(map[string]any)["episode"].([]any) {
+		m := e.(map[string]any)
+		nums = append(nums, fmt.Sprint(m["season"], "/", m["episode"]))
+	}
+	if strings.Join(nums, ",") != "0/1,0/2,0/3" {
+		t.Fatalf("iOS: %v", nums)
+	}
+	items, _ := s.Lib.Items(library.Query{Kind: "episode", Title: "Pro 7 HD"})
+	fid := items[0].FileIDs[0]
+	open := func(format string) (string, *stream.Session) {
+		t.Helper()
+		r := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.Streaming"}, "version": {"1"}, "method": {"open"}, "_sid": {sid},
+			"file": {`{"id":` + strconv.Itoa(fid) + `}`}, format: {`{"device":"ios"}`}})
+		if r["success"] != true {
+			t.Fatalf("open %s: %v", format, r)
+		}
+		id := r["data"].(map[string]any)["stream_id"].(string)
+		st, _ := s.Streams.Get(id, "anna")
+		return id, st
+	}
+	get := func(id, format string) (*http.Response, []byte) {
+		t.Helper()
+		resp, err := http.Get(ts.URL + "/webapi/VideoStation/vtestreaming.cgi/DTV.mov?api=SYNO.VideoStation.Streaming&version=1&method=stream&format=" + format + "&id=%22" + id + "%22&_sid=" + sid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
+		resp.Body.Close()
+		return resp, b
+	}
+	// „raw“: Strom unverändert
+	id, st := open("raw")
+	// zuletzt gestarteter Sender: last_watched (Apps springen dorthin), auch
+	// ohne gespeicherte Position
+	lw := map[string]float64{}
+	r = call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.TVShowEpisode"}, "version": {"1"}, "method": {"list"}, "_sid": {sid},
+		"tvshow_id": {strconv.Itoa(shows[0].ID)}, "additional": {`["file"]`}})
+	for _, e := range r["data"].(map[string]any)["episode"].([]any) {
+		m := e.(map[string]any)
+		lw[m["tagline"].(string)] = m["last_watched"].(float64)
+	}
+	if lw["Pro 7 HD"] == 0 || lw["ZDF HD"] != 0 {
+		t.Fatalf("last_watched: %v", lw)
+	}
+	if st.HLSJob != "" {
+		t.Fatal("raw: FFmpeg gestartet")
+	}
+	if resp, b := get(id, "raw"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "video/mp2t" || len(b) == 0 || b[0] != 0x47 {
+		t.Fatalf("raw: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	// DS video für Android TV fordert „raw“ an: bekommt „hls“ (eigener Player
+	// statt des Players des Fernsehers, der am MPEG-TS scheiterte)
+	form = url.Values{"api": {"SYNO.VideoStation2.Streaming"}, "version": {"1"}, "method": {"open"}, "_sid": {sid},
+		"file": {`{"id":` + strconv.Itoa(fid) + `}`}, "raw": {`{}`}}
+	req, _ = http.NewRequest("POST", ts.URL+"/webapi/entry.cgi", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", "TV DS video 1.1.8 rv:10085 (Dalvik/2.1.0 (Linux; U; Android 10; BRAVIA 4K UR3 Build/QTG3.200305.006.S292))")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tv map[string]any
+	_ = json.NewDecoder(resp.Body).Decode(&tv)
+	resp.Body.Close()
+	if d, _ := tv["data"].(map[string]any); d == nil || d["format"] != "hls" {
+		t.Fatalf("Android TV, raw: %v", tv)
+	} else if st, _ := s.Streams.Get(d["stream_id"].(string), "anna"); st == nil || st.HLSJob == "" {
+		t.Fatalf("Android TV: keine Live-HLS")
+	} else if resp, b := get(d["stream_id"].(string), "hls"); resp.StatusCode != 200 || !strings.Contains(string(b), "#EXTM3U") {
+		t.Fatalf("Android TV, Liste (%d):\n%s", resp.StatusCode, b)
+	}
+	// iPhone (HLS): Live-Liste
+	t0 := time.Now()
+	id, st = open("hls_remux")
+	j, ok := s.HLS.Get(st.HLSJob)
+	if !ok || !j.Decision.Live || j.Decision.CopyVideo {
+		t.Fatalf("Live-HLS: %+v %v", j, ok)
+	}
+	if resp, b := get(id, "hls_remux"); resp.StatusCode != 200 || !strings.Contains(string(b), "seg00001.ts") || strings.Contains(string(b), "ENDLIST") {
+		t.Fatalf("Liste (%d):\n%s", resp.StatusCode, b)
+	}
+	t.Logf("Liste nach %.1f s", time.Since(t0).Seconds())
+	call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation.WatchStatus"}, "version": {"1"}, "method": {"setinfo"}, "_sid": {sid},
+		"id": {strconv.Itoa(fid)}, "position": {"125"}})
+	if w := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation.WatchStatus"}, "version": {"1"}, "method": {"getinfo"}, "_sid": {sid},
+		"id": {strconv.Itoa(fid)}}); w["data"].(map[string]any)["watch_status"].(map[string]any)["position"] != 0.0 {
+		t.Fatalf("Position gespeichert: %v", w)
 	}
 }

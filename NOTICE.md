@@ -40,6 +40,13 @@ Kompatibilität mit Synology-Protokollen bedeutet keine offizielle Unterstützun
   (Filmliste des Projekts [MediathekView](https://mediathekview.de/)); die Videos kommen
   unverändert von den Servern der Sender, die Vorschaubilder der Folgen von deren Sendungsseiten (nur lokal
   zwischengespeichert). Die Rechte an Sendungen und Bildern liegen bei den Sendern.
+- Senderlisten (optional): Senderlogos nach dem Namen über [tv-logo/tv-logos](https://github.com/tv-logo/tv-logos) (notfalls über den Spiegel [jsDelivr](https://www.jsdelivr.com/))
+  und die Senderdatenbank von [iptv-org](https://github.com/iptv-org/api) (Daten CC0). Die Logos selbst laden von den dort genannten Adressen und
+  werden nur lokal zwischengespeichert; die Rechte an den Logos liegen bei den Sendern.
+- Laufendes Programm der Livesender (optional, TV-Mediathek): Programmdaten von ARD (programm-api.ard.de) und ZDF (api.zdf.de),
+  abgerufen wie in [mediathekview/zapp-backend](https://github.com/mediathekview/zapp-backend) (MIT-Lizenz,
+  Copyright (c) 2017 cemrich; daraus die Kennungen der ARD-Sender); für Sender vom eigenen Enigma2-Receiver dessen
+  Weboberfläche OpenWebif. Die Rechte an Programmtexten und Bildern liegen bei den Sendern.
 
 ## Enthaltene Fremdsoftware
 

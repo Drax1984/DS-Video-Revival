@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,43 +161,42 @@ func TestMediathek(t *testing.T) {
 		}
 		return nil
 	}
-	// ohne Nummer im Titel: Staffel = Jahr, neueste Sendung ist Folge 1
-	// (die DS-video-Apps sortieren selbst aufsteigend nach Folgennummer)
+	// ohne Nummer im Titel: Staffel = Jahr der Sendung, Folgen ab 1 in
+	// Sendefolge
 	tat := eps("Tatort")
-	if len(tat) != 2 || tat[0].Title != "Der Fall B" || tat[1].Title != "Der Fall A" {
+	if len(tat) != 2 || tat[0].Title != "Der Fall A" || tat[1].Title != "Der Fall B" {
 		t.Fatalf("Tatort-Folgen: %+v", tat)
 	}
 	y := time.Unix(now-2*day, 0).Year()
 	sameYear := time.Unix(now-10*day, 0).Year() == y
-	if tat[0].Season != y || tat[0].Episode != 1 || sameYear && tat[1].Episode != 2 {
+	if tat[1].Season != y || tat[0].Episode != 1 || sameYear && tat[1].Episode != 2 {
 		t.Fatalf("Nummern: S%dE%d, S%dE%d", tat[0].Season, tat[0].Episode, tat[1].Season, tat[1].Episode)
 	}
-	f := lib.Files(tat[0])[0]
+	f := lib.Files(tat[1])[0]
 	if !f.IsRemote() || f.Source() != "https://cdn.example.org/Tatort:_Der_Fall_B_hd.mp4" || f.Remote.Channel != "ARD" || f.Probe.Duration != 5300 {
 		t.Fatalf("Datei: %+v %+v", f, f.Remote)
 	}
-	if tat[0].Meta == nil || tat[0].Meta.Source != "mediathek" || tat[0].Meta.Summary == "" || tat[0].Meta.Runtime != 88 {
-		t.Fatalf("Meta: %+v", tat[0].Meta)
+	if tat[1].Meta == nil || tat[1].Meta.Source != "mediathek" || tat[1].Meta.Summary == "" || tat[1].Meta.Runtime != 88 {
+		t.Fatalf("Meta: %+v", tat[1].Meta)
 	}
 	an := eps("Anstalt")
 	if len(an) != 2 || an[0].Season != 12 || an[0].Episode != 7 || an[1].Episode != 8 || an[0].Title != "Die Anstalt vom 18. November" {
 		t.Fatalf("Anstalt: %+v", an)
 	}
 
-	// Neue Folge: wird Folge 1, die übrigen rücken nach; Nummern aus dem
-	// Titel (Anstalt) bleiben
+	// Neue Folge: kommt hinten dran; Nummern aus dem Titel (Anstalt) bleiben
 	mvw.mu.Lock()
 	mvw.entries = append(mvw.entries, entry("ARD", "Tatort", "Tatort: Der Fall C", now-3600, 5400, true))
 	mvw.mu.Unlock()
 	m.Sync(ctx)
 	tat = eps("Tatort")
-	if len(tat) != 3 || tat[0].Title != "Der Fall C" || tat[0].Episode != 1 || tat[1].Title != "Der Fall B" || tat[1].Episode != 2 && tat[1].Season == y {
+	if len(tat) != 3 || tat[2].Title != "Der Fall C" || tat[0].Episode != 1 || tat[2].Season == tat[1].Season && tat[2].Episode != tat[1].Episode+1 {
 		t.Fatalf("neue Folge: %+v", tat)
 	}
-	if an := eps("Anstalt"); an[0].Episode != 7 || an[1].Episode != 8 || !lib.Files(an[0])[0].Remote.Numbered {
+	if an := eps("Anstalt"); an[0].Episode != 7 || an[1].Episode != 8 || lib.Files(an[0])[0].Remote.TagSeason != 12 {
 		t.Fatalf("Anstalt nach Abgleich: %+v", an)
 	}
-	idA := tat[len(tat)-1].ID
+	idA := tat[0].ID
 
 	// Dienst nicht erreichbar: Folgen bleiben, Fehler im Status
 	mvw.mu.Lock()
@@ -260,5 +260,33 @@ func TestExpandURL(t *testing.T) {
 	}
 	if expandURL("https://a", "https://b/c.mp4") != "https://b/c.mp4" || expandURL("x", "99|y") != "" {
 		t.Fatal("expandURL")
+	}
+}
+
+// TestPartNumber: „Goldrausch (1)“ heißt „Goldrausch“; Teil 2 am Folgetag
+// bleibt eine eigene Folge (keine Wiederholung).
+func TestPartNumber(t *testing.T) {
+	now := time.Now().Unix()
+	mvw := &fakeMVW{entries: []map[string]any{
+		entry("ZDF", "Die Bergretter", "Goldrausch (1)", now-2*86400, 2640, true),
+		entry("ZDF", "Die Bergretter", "Goldrausch (2)", now-86400, 2640, true),
+		entry("ZDF", "Die Bergretter", "Bergretter 2024 (S15/E03)", now-3*86400, 2640, true),
+	}}
+	srv := httptest.NewServer(mvw)
+	defer srv.Close()
+	cfg := config.Defaults()
+	cfg.Mediathek = config.Mediathek{Enabled: true, Abos: []config.MediathekAbo{{ID: "a1", Topic: "Die Bergretter"}}}
+	lib, _ := library.Open(filepath.Join(t.TempDir(), "library.json"))
+	m := New(func() config.Config { return cfg }, lib, "test")
+	m.Client.API = srv.URL + "/api/query"
+	m.Sync(context.Background())
+	eps, _ := lib.Items(library.Query{Kind: "episode"})
+	var titles []string
+	for _, it := range eps {
+		titles = append(titles, it.Title)
+	}
+	sort.Strings(titles)
+	if got := strings.Join(titles, "|"); got != "Bergretter 2024|Goldrausch|Goldrausch" {
+		t.Fatalf("Titel: %s", got)
 	}
 }

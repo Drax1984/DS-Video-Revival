@@ -2,6 +2,116 @@
 
 Installationspakete: [Releases](../../releases). Welches Paket für welche NAS: [README](README.md#welches-paket-für-welche-synology).
 
+## 0.7.1 – 03.12.2026
+
+- **TV-Mediatheken: eigene Senderliste (M3U/M3U8):** Im Reiter „TV-Mediatheken“ lässt sich eine IPTV-Liste
+  hochladen und benennen. Die Sender erscheinen als Einträge einer Serie mit diesem Namen in der TV-Mediathek – in
+  den DS-video-Apps, den Jellyfin-Apps und der Weboberfläche –, in der Reihenfolge der Liste.
+  - Gelesen werden `#EXTINF`-Einträge (Name, `tvg-logo`, `group-title`) mit http/https-Adressen, höchstens 1000
+    Sender, Datei bis 16 MB. `rtsp://`, `udp://` und relative Adressen werden übersprungen und gezählt.
+  - Je Liste: Name der Serie, „Name enthält“ (Filter), „Liste ersetzen“ (neue Reihenfolge gilt, fehlende Sender
+    verschwinden), „Entfernen“. Für die Serie wird keine Metadaten-Suche gemacht (frei gewählter Name).
+  - Die Apps zeigen den Namen des Senders statt Staffel und Folge („S01E07“): DS video bekommt Staffel/Folge 0,
+    Jellyfin keine Folgennummer, die Weboberfläche nur die Namen.
+  - HLS-Adressen gehen unverändert an den Player (auch ohne „.m3u8“ in der Adresse, am Inhalt erkannt).
+  - Andere Livestreams (z.B. MPEG-TS vom Sat-Receiver, `http://box:8001/…`) laufen in DS video, den Jellyfin-Apps
+    und der Weboberfläche als echte Live-HLS-Liste: gleitendes Fenster aus 2-s-Segmenten, ausgeliefert ab zwei
+    Segmenten (Bild nach rund 5 s), Ton der besten Spur mit Daten als AAC mit Ausgleich von Lücken und Zeitsprüngen.
+    Das Bild wird in Vollbilder umgerechnet (yadif) und als H.264 neu kodiert (x264 „superfast“, ohne Verzögerung):
+    HD-Sender senden 1080i, der Apple-Player zeigt solche Halbbilder nicht an (Ton ja, Bild schwarz). Die Umwandlung
+    für Dateien (Liste ab Anfang) ließ das Bild nach ein paar Sekunden stehen, und der Ton lief auseinander; das
+    iPhone spielt reines MPEG-TS gar nicht („Vorgang gestoppt“). Fordert eine App „raw“ an, geht der Strom
+    unverändert durch. Kommt nach 20 s kein Bild, nennt das Protokoll die Meldung von FFmpeg (z.B. verschlüsselter
+    Sender).
+  - Livestreams speichern keine Wiedergabeposition und lassen sich nicht herunterladen. Die DS-video-Apps bekommen
+    als Laufzeit 24 Stunden: Sie werten „Position über 95 % der Laufzeit“ als zu Ende gesehen und fragten bei
+    Laufzeit 0 nach jedem Zurückgehen „Nächstes Video … wiedergeben?“ (belegt in der Android-App).
+  - Logos aus der Liste werden zu Vorschaubildern der Sender (mittig auf einem 16:9-Bild, dunkel bzw. bei dunklen
+    Logos hell). Fehlt das Logo oder lässt es sich nicht laden, kommt bei Strömen eines Enigma2-Receivers dessen
+    Picon (OpenWebif, `/picon/<Dienstreferenz>.png`, auch mit Diensttyp 1 und nach dem Sendernamen), sonst das Logo
+    nach dem Sendernamen – aus [tv-logo/tv-logos](https://github.com/tv-logo/tv-logos) (Logos für dunklen Hintergrund,
+    Deutschland, Österreich, Schweiz, international; bei „HD“ im Namen die HD-Fassung) und aus der freien
+    Senderdatenbank von [iptv-org](https://github.com/iptv-org/api) (CC0). „Pro 7 HD“, „DE: PRO 7 HD“ und
+    „ProSieben HD“ finden dasselbe Logo, Regionalfenster („WDR HD Köln“) das des Senders. Der Namensindex wird
+    wöchentlich erneuert; fehlt darin tv-logos (nicht erreichbar), wird er nach 30 Minuten erneut geladen, tv-logos
+    dann auch über den Spiegel jsDelivr. Die Logo-Adressen nach dem Namen werden erst beim Laden der Bilder bestimmt
+    (mit dem dann aktuellen Index) – nicht nur beim Abgleich alle drei Stunden. Senderlogos werden vor den übrigen
+    Bildern geladen; antwortet ein Rechner nicht (z.B. Receiver ohne Weboberfläche auf Port 80), wird er nach dem
+    ersten Versuch übersprungen. Fehlende Logos werden stündlich (Prüfung alle 30 Minuten), nach dem Start und mit
+    „Jetzt aktualisieren“ sofort erneut versucht. Das Logo gilt auch für Sender, deren Folge von Hand zugeordnet
+    wurde. Im Reiter „TV-Mediatheken“ steht je Senderliste, wie viele Sender ein Logo haben, und gegebenenfalls warum
+    Logos fehlen (z.B. „Logo-Datenbank nicht geladen (…)“, „<Receiver> nicht erreichbar“); das Protokoll nennt je
+    Durchlauf die Quellen.
+  - Plakat der Serie aus den Logos der ersten sechs Sender (600×900) und Banner aus den ersten acht (1280×720), auf
+    dunklem Grund, erneuert, wenn sich diese Logos ändern; hochgeladenes Cover bzw. Banner hat Vorrang. DS video auf
+    dem iPhone lädt die Folgenbilder einer Serie erst nach deren Banner – bei der Senderliste ohne Banner fragte es
+    kein einziges an, obwohl jede Folge `poster_mtime` meldete (eine Serie mit Banner lädt alle).
+  - DS video: Jede Folge meldet ein Bild mit `poster_mtime` – Sender ohne Logo ein neutrales Bild (dunkel,
+    angedeuteter Fernseher), andere Folgen ohne eigenes Bild das Plakat der Serie (das `getimage` schon bisher
+    lieferte). Senderlogos gehen mit `Cache-Control: no-cache` hinaus; ein Bildabruf mit `type=tvshow` und der Kennung
+    einer Folge liefert deren Bild. Das Protokoll nennt je App einmal die angefragten Felder der Senderliste und
+    welches Bild geliefert wurde.
+  - Laufendes Programm für Livesender (Senderlisten und Livestreams der TV-Mediathek): Beschreibung „Jetzt 20:15–21:45:
+    Titel“, Untertitel, Text, „Danach …“ in DS video (summary) und Jellyfin (Overview). Öffentlich-rechtliche Sender
+    über die Programmdaten von ARD (programm-api.ard.de/nownext) und ZDF (api.zdf.de/cmdm/epg, Zugang wie
+    zapp-backend von MediathekView), übrige Sender einer Senderliste vom Receiver (OpenWebif,
+    `/api/epgservicenow` und `/api/epgservicenext`). Livestreams der TV-Mediathek bekommen das Bild der laufenden
+    Sendung als Cover und Banner (`Cache-Control: no-cache`); Sender einer Senderliste behalten ihr Logo. Besteht
+    eine Serie nur aus einem Livestream (z.B. Abo „Arte“), zeigt auch die Serie die laufende Sendung: Beschreibung
+    als Haupttext in DS video und Jellyfin, Cover (hochkant, unscharf aufgefüllt) und Banner – solange kein eigenes
+    Bild hochgeladen ist. Geladen wird, sobald eine Sendung endet (Prüfung jede Minute, nach Fehlern nach 10
+    Minuten, nach dem Speichern sofort); im Reiter „TV-Mediatheken“ steht je Abo „{n} mit laufendem Programm“ und
+    gegebenenfalls der Grund, warum es fehlt (z.B. „Anmeldung bei … abgelehnt – Benutzer und Passwort prüfen“).
+  - Neu je Senderliste: Receiver-Weboberfläche (OpenWebif) für Programm und Picons mit eigenen Feldern für Rechner
+    (leer = aus den Stream-Adressen), Port (leer = 80), Benutzer und Passwort (optional; in der Weboberfläche nur
+    verdeckt angezeigt, im Protokoll nie). Eine eingefügte Adresse wie `http://root:…@192.168.178.20:8080` wird auf
+    die Felder verteilt. „Verbindung testen“ prüft OpenWebif (`/api/statusinfo`) und das Programm des ersten
+    Receiver-Senders der Liste und nennt den Fehler verständlich (Verbindung abgelehnt, keine Antwort, Anmeldung
+    abgelehnt, Port spricht HTTPS, kein OpenWebif).
+  - Serien nur aus Sendern (Senderlisten, Livestreams der TV-Mediathek) bekommen keine Metadaten aus TMDb mehr; früher
+    gefundene (z.B. „Phoenix Runde“ für das Abo „Phoenix“) werden beim nächsten Abgleich entfernt, von Hand
+    zugeordnete bleiben.
+  - Jellyfin-Weboberfläche (auch Jellyfin Mobile): Bei Senderlisten keine Staffelauswahl („Staffel 1“) mehr. In DS
+    video bleibt die Überschrift „Sonderfolgen“ – die App gruppiert Folgen immer nach Staffel.
+- **TV-Mediathek: Staffeln und Folgen einheitlich und in Sendefolge.** Je Serie gilt entweder Staffel/Folge aus dem
+  Titel (nur wenn alle Sendungen sie tragen, ohne doppelte) oder Staffel = Jahr der Ausstrahlung mit Folgen ab 1 in
+  Sendefolge – nicht mehr gemischt („Staffel 18“ neben „Staffel 2025“ bei den Bergrettern). Bisher war die neueste
+  Sendung Folge 1. Mehrteiler („Aus Angst (1)“, „(2)“) stehen direkt hintereinander in der Staffel des ersten Teils;
+  die Teilnummer am Ende des Titels entfällt („Goldrausch (1)“ → „Goldrausch“), die Teile bleiben getrennte Folgen.
+  Weboberfläche, DS video und Jellyfin zeigen die neueste Staffel oben, darin Folge 1, 2, …; Weiterspielen in Jellyfin
+  läuft von alt nach neu. Livestreams der Mediathek hatten „Staffel 1970“ (Sendezeit 0) – sie bekommen jetzt keine
+  Nummer (wie Sender einer Senderliste).
+- **Angaben von Hand: Titel, Jahr, Beschreibung, Darsteller** – für Filme, Serien und Folgen (auch TV-Mediathek) in
+  der Detailansicht unter „Angaben“; Folgen über ✎ in der Folgenliste der Serie (dort mit Rückweg zur Serie). Gilt
+  in der Weboberfläche, den DS-video- und Jellyfin-Apps und übersteht neue Metadaten und Abgleiche. Unverändert
+  gespeicherte Felder bleiben automatisch; „Automatisch“ setzt alles zurück. Eine eigene Beschreibung hat Vorrang
+  vor der laufenden Sendung bei Livesendern.
+- **Android TV (DS video 1.1.8): Livestreams spielen nicht – App startete neu.** `get_track_info` lieferte für nicht
+  analysierte Livestreams keine Videospur; die TV-App liest `video[0]` ohne Prüfung und stürzte nach dem Laden der
+  Detailseite ab (Protokoll: kein Streaming-Aufruf, danach Bibliotheksliste). Jetzt kommt immer genau eine Videospur.
+- **Android TV: Sender vom Sat-Receiver im Player der App.** Die TV-App fordert für solche Sender „raw“ an und gibt
+  den Strom dann an einen fremden Player – der Player des Fernsehers scheitert am MPEG-TS des Receivers („Video kann
+  nicht abgespielt werden“). Die App übernimmt das Format aus der Antwort: Sie bekommt jetzt „hls“ und spielt die
+  Live-HLS-Liste (H.264 in Vollbildern, Ton AAC) in ihrem eigenen Player, wie DS video auf iPhone und iPad. Andere
+  Apps, die „raw“ anfordern, bekommen den Strom weiter unverändert.
+- **Zurück zur zuletzt gespielten Folge bzw. zum zuletzt gesehenen Sender.** Der Start eines Streams wird je Konto
+  gemerkt und fließt in `last_watched` ein – auch bei Livesendern, die keine Position speichern. Die DS-video-App für
+  Android springt damit in der Folgenliste zur Staffel und Folge bzw. zum Sender, der zuletzt lief, und markiert ihn
+  (`TVShowEpisodeFragment.findLastWatchVideo`); bisher landete sie bei Sendern ganz oben. Gemerkt werden je Konto
+  die letzten 300 Starts.
+- **iPhone/iPad, Sender einer Senderliste: Platz in der Liste als Folgennummer.** DS video für iOS lädt nach dem
+  Schließen die Serie neu und sucht die zuletzt gesehene Folge über ihre Nummer – mit Nummer 0 für alle Sender
+  landete sie ganz oben, jetzt beim zuletzt gesehenen Sender. Die Kacheln zeigen dadurch „Episode n“ statt
+  „Sonstige“. Android und Android TV bekommen weiter keine Nummer.
+- **TV-Mediathek: Full HD, wo angeboten.** HLS-Listen der Sender (Livestreams, HLS-Sendungen, auch Sender einer
+  Senderliste mit HLS-Adresse) gehen nur noch mit der besten Variante bis 1920×1080 an die Player – bisher wählten
+  die Player selbst und begannen oft niedrig (HR-Livestream 640×360). Mehrere Varianten in Full HD (25/50 Bilder)
+  bleiben, Tonspuren auch; UHD-Varianten bleiben außen vor. Die angezeigte Auflösung der Livestreams kommt nun aus
+  der Liste des Senders (beim Abgleich). Sendungen als MP4 nutzen wie bisher die „HD“-Adresse der Filmliste von
+  MediathekView; beim ZDF steht dort teils nur 720p.
+- **Hochladen über die DSM-Adresse:** bis 32 MB statt 2 MB. Eigene Cover und Banner über 2 MB scheiterten dort
+  (Fehler 413 von DSMs Webserver).
+
 ## 0.7.0 – 30.11.2026
 
 - **DS video für Samsung-TV (Tizen):** Die App (getestet mit DS video 10.7.0 auf einem Smart Monitor M5) meldet sich

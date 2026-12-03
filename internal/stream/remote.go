@@ -1,6 +1,8 @@
 package stream
 
 import (
+	"bufio"
+	"bytes"
 	"io"
 	"log"
 	"mime"
@@ -43,6 +45,29 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 		return
 	}
 	defer resp.Body.Close()
+	body := bufio.NewReaderSize(resp.Body, 64<<10)
+	if method == http.MethodGet && name == "" && resp.StatusCode == http.StatusOK {
+		// Senderlisten: Adressen ohne „.m3u8“ können trotzdem HLS-Listen sein
+		// (dann mit absoluten Adressen weitergeben wie ServeRemoteHLS), oder
+		// ein fortlaufender MPEG-TS-Strom ohne passenden Typ.
+		head, _ := body.Peek(16)
+		if isPlaylist(resp.Header.Get("Content-Type"), head) {
+			b, err := io.ReadAll(io.LimitReader(body, 4<<20))
+			if err != nil {
+				http.Error(w, "Sendung nicht erreichbar", http.StatusBadGateway)
+				return
+			}
+			w.Header().Set("Content-Type", "application/vnd.apple.mpegurl")
+			w.Header().Set("Cache-Control", "no-cache")
+			w.Header().Set("Access-Control-Allow-Origin", "*")
+			_, _ = w.Write(RewritePlaylist(b, resp.Request.URL))
+			return
+		}
+		if ct := strings.ToLower(resp.Header.Get("Content-Type")); len(head) > 0 && head[0] == 0x47 &&
+			(ct == "" || strings.HasPrefix(ct, "application/octet-stream") || strings.HasPrefix(ct, "text/")) {
+			resp.Header.Set("Content-Type", "video/mp2t") // MPEG-TS (Sync-Byte 0x47)
+		}
+	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
 		if v := resp.Header.Get(h); v != "" {
 			w.Header().Set(h, v)
@@ -55,7 +80,7 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 	if method != http.MethodGet {
 		return
 	}
-	n, rerr, werr := copyBody(w, resp.Body)
+	n, rerr, werr := copyBody(w, body)
 	if werr != nil || rerr == nil || resp.ContentLength <= 0 || n >= resp.ContentLength {
 		return // fertig, Player weg oder Länge unbekannt
 	}
@@ -108,6 +133,15 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 			fails++
 		}
 	}
+}
+
+// isPlaylist: Antwort ist eine HLS-Liste (Typ oder „#EXTM3U“ am Anfang)?
+func isPlaylist(contentType string, head []byte) bool {
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "mpegurl") {
+		return true
+	}
+	return bytes.HasPrefix(bytes.TrimLeft(head, "\ufeff \r\n\t"), []byte("#EXTM3U"))
 }
 
 // copyBody kopiert und unterscheidet Lese- (Sender) von Schreibfehlern (Player).

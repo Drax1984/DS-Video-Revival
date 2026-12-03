@@ -199,9 +199,9 @@ func (e entry) sortName(h *Handler) string {
 func (e entry) meta() *library.Meta {
 	switch e.kind {
 	case kItem:
-		return e.it.Meta
+		return e.it.Info() // mit Angaben von Hand
 	case kShow, kSeason:
-		return e.sh.Meta
+		return e.sh.Info()
 	}
 	return nil
 }
@@ -478,6 +478,9 @@ func (h *Handler) imagePath(e entry, typ string) string {
 	switch e.kind {
 	case kItem:
 		it := e.it
+		if p := h.S.Lib.LiveImage(it.ID); p != "" { // Livestream: Bild der laufenden Sendung
+			return p
+		}
 		if it.Kind == "episode" {
 			if typ != "primary" && typ != "thumb" {
 				return ""
@@ -508,12 +511,31 @@ func (h *Handler) imagePath(e entry, typ string) string {
 	case kShow, kSeason:
 		switch typ {
 		case "primary":
+			if p := h.showLiveImage(e.sh, false); p != "" {
+				return p
+			}
 			return e.sh.PosterPath()
 		case "backdrop", "thumb":
+			if p := h.showLiveImage(e.sh, true); p != "" {
+				return p
+			}
 			return valid(e.sh.BackdropPath())
 		}
 	}
 	return ""
+}
+
+// showLiveImage: Serie nur aus einem Livestream der TV-Mediathek – Bild der
+// laufenden Sendung, solange kein eigenes hochgeladen ist.
+func (h *Handler) showLiveImage(sh library.Show, backdrop bool) string {
+	custom := sh.CustomPoster
+	if backdrop {
+		custom = sh.CustomBackdrop
+	}
+	if custom != "" && library.ValidImage(custom) {
+		return ""
+	}
+	return h.S.Lib.ShowLiveImage(sh.ID, backdrop)
 }
 
 // imageTag: fälschungssicherer Bild-Tag (HMAC über Pfad und Änderungszeit).
@@ -699,8 +721,18 @@ func (h *Handler) dto(x *req, e entry, o dtoOpts) map[string]any {
 		gi = append(gi, map[string]string{"Name": n, "Id": nameID(kGenre, n)})
 	}
 	d["GenreItems"] = gi
+	switch e.kind { // Beschreibung von Hand hat Vorrang
+	case kItem:
+		if n, ok := h.S.Lib.LiveNow(e.it.ID); ok && (e.it.Edit == nil || e.it.Edit.Summary == "") { // Livesender: laufende Sendung
+			d["Overview"] = n.Summary()
+		}
+	case kShow:
+		if n, ok := h.S.Lib.ShowLiveNow(e.sh.ID); ok && (e.sh.Edit == nil || e.sh.Edit.Summary == "") { // Serie nur aus einem Livestream
+			d["Overview"] = n.Summary()
+		}
+	}
 	if m != nil && e.kind != kSeason {
-		if m.Summary != "" {
+		if _, set := d["Overview"]; m.Summary != "" && !set {
 			d["Overview"] = m.Summary
 		}
 		if m.Tagline != "" {
@@ -820,6 +852,9 @@ func (h *Handler) itemFields(x *req, e entry, d map[string]any, o dtoOpts) {
 	d["MediaSourceCount"] = len(files)
 	if len(files) > 0 {
 		f := files[0]
+		if f.IsLive() {
+			d["CanDownload"] = false // Livestream: läuft endlos
+		}
 		if dur := fileDuration(f, it); dur > 0 {
 			d["RunTimeTicks"] = ticks(dur)
 		}
@@ -839,7 +874,9 @@ func (h *Handler) itemFields(x *req, e entry, d map[string]any, o dtoOpts) {
 	}
 	if it.Kind == "episode" {
 		d["PrimaryImageAspectRatio"] = 16.0 / 9
-		d["IndexNumber"] = it.Episode
+		if len(files) == 0 || !files[0].IsListEntry() && !(files[0].IsRemote() && files[0].IsLive()) { // Senderliste, Livestream: nur der Name
+			d["IndexNumber"] = it.Episode
+		}
 		if it.EpisodeEnd > it.Episode {
 			d["IndexNumberEnd"] = it.EpisodeEnd
 		}
@@ -1407,15 +1444,16 @@ func (h *Handler) showEpisodes(x *req, id string) {
 	es := h.episodeEntries(x, sh.ID, season, nil)
 	es = h.filter(x, es, nil, nil)
 	h.sortEntries(x, es, "indexnumber")
-	// Mediathek: nach Sendezeit, neueste oben; die Wiedergabeliste ab einer
-	// Folge (StartItemId) läuft von alt nach neu.
+	// Mediathek: neueste Staffel oben, darin Folge 1, 2, …; die Wiedergabeliste
+	// ab einer Folge (StartItemId) läuft von alt nach neu.
 	if sh.LibraryID == config.MediathekLibraryID && len(x.QList("SortBy")) == 0 {
 		newestFirst := x.Q("StartItemId") == ""
 		sort.SliceStable(es, func(i, j int) bool {
-			if newestFirst {
-				return es[i].it.AddedAt > es[j].it.AddedAt
+			a, b := es[i].it, es[j].it
+			if a.Season != b.Season {
+				return (a.Season > b.Season) == newestFirst
 			}
-			return es[i].it.AddedAt < es[j].it.AddedAt
+			return a.Episode < b.Episode
 		})
 	}
 	if start := x.Q("StartItemId"); start != "" {

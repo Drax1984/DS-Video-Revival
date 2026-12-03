@@ -1,6 +1,7 @@
 package stream
 
 import (
+	"bytes"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -68,5 +69,36 @@ func TestServeRawRemoteHLS(t *testing.T) {
 	ServeRaw(rec, httptest.NewRequest("GET", "/x", nil), cdn.URL+"/weg/master.m3u8")
 	if rec.Code != http.StatusBadGateway {
 		t.Fatalf("nicht erreichbar: %d", rec.Code)
+	}
+}
+
+// TestServeRawListSniff: Senderlisten-Adressen ohne „.m3u8“: eine HLS-Liste
+// wird am Inhalt erkannt (absolute Adressen), ein fortlaufender MPEG-TS-Strom
+// geht unverändert mit Typ video/mp2t durch.
+func TestServeRawListSniff(t *testing.T) {
+	ts := append([]byte{0x47, 0x40, 0x11, 0x10}, make([]byte, 184+188*20)...)
+	box := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/live/ch1":
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, "\xef\xbb\xbf#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1\nhd/index.m3u8\n")
+		case "/1:0:19:EF10:421:1:C00000:0:0:0:":
+			w.Header().Set("Content-Type", "application/octet-stream")
+			_, _ = w.Write(ts)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer box.Close()
+	rec := httptest.NewRecorder()
+	ServeRaw(rec, httptest.NewRequest("GET", "/x", nil), box.URL+"/live/ch1")
+	if rec.Header().Get("Content-Type") != "application/vnd.apple.mpegurl" || !strings.HasPrefix(rec.Body.String(), "#EXTM3U\n") ||
+		!strings.Contains(rec.Body.String(), box.URL+"/live/hd/index.m3u8") {
+		t.Fatalf("HLS: %q %s", rec.Header().Get("Content-Type"), rec.Body)
+	}
+	rec = httptest.NewRecorder()
+	ServeRaw(rec, httptest.NewRequest("GET", "/x", nil), box.URL+"/1:0:19:EF10:421:1:C00000:0:0:0:")
+	if rec.Header().Get("Content-Type") != "video/mp2t" || !bytes.Equal(rec.Body.Bytes(), ts) {
+		t.Fatalf("MPEG-TS: %q, %d Bytes", rec.Header().Get("Content-Type"), rec.Body.Len())
 	}
 }

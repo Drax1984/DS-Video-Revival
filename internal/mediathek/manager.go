@@ -14,12 +14,14 @@ import (
 
 	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
+	"dsvideorevival/internal/stream"
 )
 
 // Abgleich der Abos: alle 3 Stunden, nach dem Speichern und auf Knopfdruck.
 const (
-	syncEvery = 3 * time.Hour
-	maxPerAbo = 500
+	syncEvery   = 3 * time.Hour
+	imagesEvery = 30 * time.Minute
+	maxPerAbo   = 500
 )
 
 // Manager hält die Abos mit der Bibliothek abgeglichen.
@@ -28,9 +30,29 @@ type Manager struct {
 	Lib    *library.Index
 	Client *Client
 
-	ImageDir string        // Vorschaubilder der Folgen (leer = keine)
-	FFmpeg   func() string // zum Verkleinern der Bilder (optional)
-	OnChange func()        // neue Folgen/Serien (Plakate suchen)
+	ImageDir string // Vorschaubilder der Folgen (leer = keine)
+	ListDir  string // hochgeladene Senderlisten (M3U/M3U8)
+	// Senderlogos nach Namen (iptv-org) für Senderlisten ohne tvg-logo
+	LogoAPI       string            // leer = LogoAPIDefault
+	TVLogosBase   string            // leer = TVLogosBase
+	LogoIndexFile string            // Zwischenspeicher des Index (leer = nur im Speicher)
+	logoErr       map[string]string // Abo → letzter Fehler beim Laden der Senderlogos
+	logoIdxErr    string            // Senderdatenbank: letzter Fehler beim Laden (unter logoMu)
+	logosTried    bool              // Senderlogos seit dem Start schon versucht
+	logosNow      bool              // „Jetzt aktualisieren“: fehlende Logos gleich erneut
+	logoMu        sync.Mutex
+	logoIdx       *logoIndex
+	logoTried     time.Time
+	FFmpeg        func() string // zum Verkleinern der Bilder (optional)
+	// Programm der Livesender (epg.go)
+	EPGDir     string // Bilder der laufenden Sendungen (leer = keine)
+	epgMu      sync.Mutex
+	epgNext    map[int]time.Time // Folge → frühester nächster Versuch
+	epgErr     map[string]string // Abo → letzter Fehler
+	epgDead    map[string]time.Time
+	epgCleaned time.Time
+	zdfTok     string
+	OnChange   func() // neue Folgen/Serien (Plakate suchen)
 
 	mu           sync.Mutex
 	status       Status
@@ -52,8 +74,16 @@ type Status struct {
 
 // AboStatus: Ergebnis des letzten Abgleichs eines Abos.
 type AboStatus struct {
-	Count int    `json:"count"`
-	Error string `json:"error,omitempty"`
+	Count int `json:"count"`
+	Logos int `json:"logos,omitempty"` // Senderliste: Sender mit Bild
+	// LogoError: Senderliste – warum Logos fehlen (letzter Fehler)
+	LogoError string `json:"logo_error,omitempty"`
+	// Live: Livesender; EPG: davon mit laufendem Programm; EPGError: warum
+	// Programm fehlt (letzter Fehler)
+	Live     int    `json:"live,omitempty"`
+	EPG      int    `json:"epg,omitempty"`
+	EPGError string `json:"epg_error,omitempty"`
+	Error    string `json:"error,omitempty"`
 }
 
 // New legt den Manager an (userAgent: Kennung gegenüber MediathekViewWeb).
@@ -61,14 +91,29 @@ func New(cfg func() config.Config, lib *library.Index, userAgent string) *Manage
 	return &Manager{Cfg: cfg, Lib: lib, Client: NewClient(userAgent), trigger: make(chan struct{}, 1), imagePause: 500 * time.Millisecond}
 }
 
-// Run gleicht regelmäßig ab (erster Lauf kurz nach dem Start).
+// Run gleicht regelmäßig ab (erster Lauf kurz nach dem Start). Fehlende
+// Bilder (z.B. Senderlogos, als der Receiver aus war) werden zwischendurch
+// alle imagesEvery erneut versucht.
 func (m *Manager) Run(ctx context.Context) {
 	t := time.NewTimer(20 * time.Second)
 	defer t.Stop()
+	img := time.NewTicker(imagesEvery)
+	defer img.Stop()
+	go func() { // Programm der Livesender, nach dem ersten Abgleich
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+		m.epgLoop(ctx)
+	}()
 	for {
 		select {
 		case <-ctx.Done():
 			return
+		case <-img.C:
+			go m.Images(ctx)
+			continue
 		case <-t.C:
 		case <-m.trigger:
 			if !t.Stop() {
@@ -89,6 +134,17 @@ func (m *Manager) Refresh() {
 	if m == nil {
 		return
 	}
+	m.logoMu.Lock()
+	if m.logoIdx == nil || len(m.logoIdx.TV) == 0 {
+		m.logoTried = time.Time{} // Senderdatenbank gleich erneut laden
+	}
+	m.logoMu.Unlock()
+	m.mu.Lock()
+	m.logosNow = true
+	m.mu.Unlock()
+	m.epgMu.Lock()
+	m.epgNext = nil // Programm mit den neuen Angaben gleich neu laden (Wartezeiten nach Fehlern verfallen)
+	m.epgMu.Unlock()
 	select {
 	case m.trigger <- struct{}{}:
 	default:
@@ -105,11 +161,17 @@ func (m *Manager) Status() Status {
 	for k, v := range m.status.Abos {
 		s.Abos[k] = v
 	}
-	counts := m.Lib.MediathekCount()
+	counts, images := m.Lib.MediathekCount(), m.Lib.MediathekImageCount()
+	live := map[string]int{}
+	for _, t := range m.Lib.LiveTargets() {
+		live[t.Abo]++
+	}
+	epg, epgErr := m.epgStatus()
 	s.Episodes = 0
 	for id, n := range counts {
 		a := s.Abos[id]
-		a.Count = n
+		a.Count, a.Logos, a.LogoError = n, images[id], m.logoErr[id]
+		a.Live, a.EPG, a.EPGError = live[id], epg[id], epgErr[id]
 		s.Abos[id] = a
 		s.Episodes += n
 	}
@@ -136,17 +198,25 @@ func (m *Manager) Sync(ctx context.Context) {
 	abos := map[string]AboStatus{}
 	var errs []string
 	if cfg.Enabled {
-		for i, a := range cfg.Abos {
+		asked := 0
+		for _, a := range cfg.Abos {
 			configured[a.ID] = true
-			if i > 0 {
-				select {
-				case <-ctx.Done():
-				case <-time.After(time.Second):
+			var es []library.MediathekEntry
+			var err error
+			if a.Playlist != "" { // Senderliste: liegt auf der NAS
+				es, err = m.listAbo(ctx, a)
+			} else {
+				if asked > 0 {
+					select {
+					case <-ctx.Done():
+					case <-time.After(time.Second):
+					}
 				}
+				asked++
+				actx, cancel := context.WithTimeout(ctx, 90*time.Second)
+				es, err = m.fetchAbo(actx, cfg, a)
+				cancel()
 			}
-			actx, cancel := context.WithTimeout(ctx, 90*time.Second)
-			es, err := m.fetchAbo(actx, cfg, a)
-			cancel()
 			if err != nil {
 				abos[a.ID] = AboStatus{Error: err.Error()}
 				errs = append(errs, a.ShowName()+": "+err.Error())
@@ -168,6 +238,24 @@ func (m *Manager) Sync(ctx context.Context) {
 	if added > 0 && m.OnChange != nil {
 		m.OnChange() // neue Serien: Plakat und Beschreibung gleich suchen
 	}
+	m.liveResolutions(ctx)
+}
+
+// liveResolutions: Auflösung der Livestreams (HLS) der Mediathek aus der
+// Übersichtsliste des Senders – die Variante, die die Player bekommen (bis
+// Full HD, stream.BestVariants). Angezeigt wurde sonst eine alte Analyse der
+// ersten Variante (z.B. 640×360).
+func (m *Manager) liveResolutions(ctx context.Context) {
+	for _, t := range m.Lib.LiveTargets() {
+		if t.List || !stream.IsRemoteHLS(t.URL) {
+			continue
+		}
+		w, h, err := stream.MasterResolution(ctx, t.URL)
+		if err != nil || h == 0 {
+			continue
+		}
+		m.Lib.SetRemoteResolution(t.ItemID, w, h)
+	}
 }
 
 // Fassungen, die normalerweise niemand als eigene Folge sehen will.
@@ -175,6 +263,7 @@ var (
 	versionRe = regexp.MustCompile(`(?i)audiodeskription|hörfassung|gebärdensprache|\(dgs\)|\(ad\)|\bmit ad\b`)
 	seRe      = regexp.MustCompile(`(?i)\(\s*S\s*(\d{1,4})\s*/\s*E\s*(\d{1,4})\s*\)`)
 	spaceRe   = regexp.MustCompile(`\s+`)
+	partRe    = regexp.MustCompile(`\s*\((\d{1,3})\)$`)
 )
 
 // fetchAbo lädt die Sendungen eines Abos und bereitet sie als Folgen auf.
@@ -195,8 +284,10 @@ func Select(raw []Entry, cfg config.Mediathek, a config.MediathekAbo, since int6
 	type cand struct {
 		e     Entry
 		url   string
-		clean string
+		clean string // Schlüssel (mit Teilnummer)
+		title string // Anzeige: ohne „(2)“ am Ende
 		s, ep int
+		part  int // Teilnummer („(2)“)
 	}
 	groups := map[string][]cand{}
 	var order []string
@@ -241,6 +332,14 @@ func Select(raw []Entry, cfg config.Mediathek, a config.MediathekAbo, since int6
 		if c.clean == "" {
 			c.clean = e.Title
 		}
+		// „Goldrausch (1)“ → „Goldrausch“: Teilnummer nur für die Anzeige
+		// entfernt – der Schlüssel behält sie, sonst gälte Teil 2 als
+		// Wiederholung von Teil 1.
+		if c.title = strings.TrimSpace(partRe.ReplaceAllString(c.clean, "")); c.title == "" {
+			c.title = c.clean
+		} else if mm := partRe.FindStringSubmatch(c.clean); mm != nil {
+			c.part, _ = strconv.Atoi(mm[1])
+		}
 		k := strings.ToLower(c.clean)
 		if c.s > 0 {
 			k += "|" + strconv.Itoa(c.s) + "/" + strconv.Itoa(c.ep)
@@ -280,7 +379,7 @@ func Select(raw []Entry, cfg config.Mediathek, a config.MediathekAbo, since int6
 			h := sha1.Sum([]byte(k + "|" + day))
 			out = append(out, library.MediathekEntry{
 				Abo: a.ID, Show: a.ShowName(), Key: hex.EncodeToString(h[:8]), ID: c.e.ID, Channel: c.e.Channel,
-				Title: c.clean, Season: c.s, Episode: c.ep, Time: c.e.Timestamp, Duration: float64(c.e.Duration),
+				Title: c.title, Season: c.s, Episode: c.ep, Part: c.part, Time: c.e.Timestamp, Duration: float64(c.e.Duration),
 				Size: sizeBytes(int64(c.e.Size)), Summary: strings.TrimSpace(c.e.Description), URL: c.url,
 				Subtitle: c.e.URLSubtitle, Website: c.e.URLWebsite,
 			})

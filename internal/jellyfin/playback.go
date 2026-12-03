@@ -542,7 +542,7 @@ func fileBitrate(f library.File) int64 {
 
 func sourceName(f library.File, n int) string {
 	if f.IsRemote() {
-		return f.Remote.Channel + " Mediathek"
+		return strings.TrimSpace(f.Remote.Channel + " Mediathek") // Senderliste: ohne Sender
 	}
 	if n <= 1 {
 		return strings.TrimSuffix(filepath.Base(f.Path), filepath.Ext(f.Path))
@@ -629,9 +629,11 @@ func (h *Handler) mediaSources(x *req, it library.Item, files []library.File, op
 		if defAudio >= 0 {
 			src["DefaultAudioStreamIndex"] = defAudio
 		}
-		if stream.IsRemoteHLS(f.Source()) {
+		if stream.IsRemoteHLS(f.Source()) || vs.LiveListEntry(f) {
 			// Livestream/HLS-Sendung: die Liste des Senders über master.m3u8
 			// (Player lädt Teillisten und Segmente beim Sender, ohne FFmpeg).
+			// Livestream einer Senderliste ohne HLS (MPEG-TS vom Receiver):
+			// Live-HLS mit unverändertem Bild (hlsStart → StartLive).
 			src["SupportsDirectPlay"], src["SupportsDirectStream"], src["SupportsTranscoding"] = false, false, true
 			src["IsInfiniteStream"] = fileDuration(f, it) <= 0
 			if opts != nil {
@@ -949,7 +951,7 @@ func (h *Handler) streamFile(x *req, itemID string, download bool) {
 		return
 	}
 	if download {
-		if stream.IsRemoteHLS(f.Source()) {
+		if stream.IsRemoteHLS(f.Source()) || f.IsLive() {
 			jsonError(x.w, http.StatusBadRequest, "Livestream – nicht herunterladbar")
 			return
 		}
@@ -1055,6 +1057,9 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 		http.NotFound(x.w, x.r)
 		return nil, "", false
 	}
+	if vs.LiveListEntry(f) {
+		return h.liveStart(x, f, it, skey, sig)
+	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" {
 		f.Probe = library.ProbeFile(h.S.FFprobe, f)
 		h.S.Lib.SetProbe(f.ID, f.Probe)
@@ -1151,6 +1156,48 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 	return j, master, true
 }
 
+// liveStart: Livestream einer Senderliste (MPEG-TS vom Receiver o.ä.) als
+// Live-HLS – Bild unverändert, Ton AAC, gleitendes Fenster.
+func (h *Handler) liveStart(x *req, f library.File, it library.Item, skey, sig string) (*stream.Job, string, bool) {
+	p := f.Probe
+	caps := stream.Caps{Name: "android", Video: map[string]bool{"h264": true}}
+	if isApple(x.auth.Client + " " + x.dev.Client + " " + x.dev.DeviceName + " " + x.r.UserAgent()) {
+		caps.Name = "apple"
+	}
+	for _, v := range x.QList("VideoCodec") {
+		caps.Video[strings.ToLower(v)] = true
+	}
+	d := stream.LiveDecision(p, caps)
+	if v, ok := x.QBool("AllowVideoStreamCopy"); ok && !v && d.CopyVideo {
+		// Rückfall der Mediathek („vollständig umwandeln“), falls das Gerät das
+		// Bild des Senders nicht spielt (z.B. Halbbilder)
+		d = stream.Decision{Mode: stream.ModeTranscode, TS: true, Live: true, Client: caps.Name, MaxHeight: 1080, Reason: "Livestream: Bild → H.264 (gewünscht), Ton → AAC"}
+	}
+	want := -1
+	if ai := x.QInt("AudioStreamIndex", -1); ai >= 0 {
+		for _, t := range h.tracks(x, it, f, nil, true) {
+			if t.isAudio && t.stream["Index"] == ai {
+				want = t.audio
+			}
+		}
+	}
+	audio := stream.LiveAudio(p, want)
+	h.stopSession(skey)
+	j, err := h.S.HLS.StartLive(x.sess.Account, f.Source(), d, audio)
+	if err != nil {
+		log.Printf("jellyfin: Livestream für %q nicht gestartet: %v", x.sess.Account, err)
+		jsonError(x.w, http.StatusServiceUnavailable, err.Error())
+		return nil, "", false
+	}
+	h.S.Conns().Play(x.sess.Key, j.ID, h.title(it))
+	log.Printf("jellyfin: %s für %q (%s): %s", d.Mode, x.sess.Account, x.dev.label(), d.Reason)
+	master := h.masterPlaylist(j, f, d, "aac")
+	h.mu.Lock()
+	h.sessions[skey] = &playSession{Job: j.ID, Key: x.sess.Key, Created: time.Now(), Sig: sig, Master: master}
+	h.mu.Unlock()
+	return j, master, true
+}
+
 // masterPlaylist: Übersichtsliste wie bei Jellyfin – mit BANDWIDTH, CODECS,
 // RESOLUTION, FRAME-RATE und VIDEO-RANGE. Der Apple-Player auf dem iPhone
 // braucht sie: Lädt er die Segmentliste direkt, fragt er fMP4-Segmente endlos
@@ -1188,8 +1235,11 @@ func (h *Handler) masterPlaylist(j *stream.Job, f library.File, d stream.Decisio
 	if d.CopyVideo {
 		wait = 8 * time.Second
 	}
+	if d.Live {
+		wait = 0 // Livestream (MPEG-TS): Liste sofort, CODECS nicht nötig
+	}
 	codecs := []string{}
-	if v := j.VideoCodecTag(wait); v != "" {
+	if v := j.VideoCodecTag(wait); v != "" && !d.Live {
 		codecs = append(codecs, v)
 		if a := h.S.HLS.AudioCodecTag(acodec, d.CopyAudio, d.Client); a != "" && acodec != "" {
 			codecs = append(codecs, a)
@@ -1204,7 +1254,7 @@ func (h *Handler) masterPlaylist(j *stream.Job, f library.File, d stream.Decisio
 	if fps > 0 {
 		attrs = append(attrs, fmt.Sprintf("FRAME-RATE=%.3f", fps))
 	}
-	attrs = append(attrs, "VIDEO-RANGE="+h.S.HLS.VideoRange(f.Source(), d.CopyVideo))
+	attrs = append(attrs, "VIDEO-RANGE="+h.S.HLS.VideoRange(f.Source(), d.CopyVideo && !d.Live)) // Live: Sender senden SDR
 	return "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n#EXT-X-STREAM-INF:" + strings.Join(attrs, ",") + "\nhls/" + j.ID + "/index.m3u8\n"
 }
 

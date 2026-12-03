@@ -100,7 +100,7 @@ func (j *Job) vodTS() bool {
 
 // segName: Dateiname von Segment k (.ts oder .m4s).
 func (j *Job) segName(k int) string {
-	if j.vodTS() {
+	if j.vodTS() || j.Decision.Live && j.TS {
 		return fmt.Sprintf("seg%05d.ts", k)
 	}
 	return segName(k)
@@ -925,6 +925,10 @@ func (m *HLSManager) serveFile(w http.ResponseWriter, r *http.Request, j *Job, n
 		if st, err := os.Stat(p); err == nil && st.Size() > 0 {
 			break
 		}
+		if k, ok := segIndex(name); ok && j.Decision.Live && fileExists(filepath.Join(j.Dir, j.segName(k+1))) {
+			http.NotFound(w, r) // Livestream: schon aus dem Fenster gelöscht
+			return
+		}
 		if j.finished() || time.Now().After(deadline) || r.Context().Err() != nil {
 			http.NotFound(w, r)
 			return
@@ -1198,9 +1202,14 @@ func (m *HLSManager) restartAt(j *Job, k int) error {
 func (m *HLSManager) servePlaylist(w http.ResponseWriter, r *http.Request, j *Job, prefix string, ranges bool) {
 	p := filepath.Join(j.Dir, "index.m3u8")
 	deadline := time.Now().Add(60 * time.Second)
+	liveSince := time.Now()
 	for {
 		if b, err := os.ReadFile(p); err == nil && (strings.Contains(string(b), ".m4s") || strings.Contains(string(b), ".ts\n")) {
-			break
+			// Livestream: erst ein paar Segmente sammeln, sonst holt der Player
+			// die Erzeugung sofort ein und stockt (höchstens 20 s warten).
+			if !j.Decision.Live || liveSegments(b) >= liveStartSegs || j.finished() || time.Since(liveSince) > 15*time.Second {
+				break
+			}
 		}
 		if j.finished() && !fileExists(p) {
 			msg := "Umwandlung fehlgeschlagen"
@@ -1210,11 +1219,11 @@ func (m *HLSManager) servePlaylist(w http.ResponseWriter, r *http.Request, j *Jo
 			http.Error(w, msg, http.StatusInternalServerError)
 			return
 		}
-		if time.Now().After(deadline) || r.Context().Err() != nil {
+		if time.Now().After(deadline) || r.Context().Err() != nil || j.Decision.Live && time.Since(liveSince) > 30*time.Second {
 			http.Error(w, "Zeitüberschreitung beim Start der Umwandlung", http.StatusGatewayTimeout)
 			return
 		}
-		time.Sleep(250 * time.Millisecond)
+		time.Sleep(100 * time.Millisecond)
 	}
 	f, err := os.Open(p)
 	if err != nil {
@@ -1234,7 +1243,7 @@ func (m *HLSManager) servePlaylist(w http.ResponseWriter, r *http.Request, j *Jo
 		}
 		sb.WriteString(line)
 		sb.WriteByte('\n')
-		if line == "#EXTM3U" {
+		if line == "#EXTM3U" && !j.Decision.Live {
 			// Die Liste wächst während der Umwandlung (EVENT). Ohne diese Angabe
 			// beginnen iOS-Player und hls.js am „Live-Rand“, also mitten im Film.
 			sb.WriteString("#EXT-X-START:TIME-OFFSET=0,PRECISE=YES\n")

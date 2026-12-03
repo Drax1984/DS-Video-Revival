@@ -70,6 +70,9 @@ type Decision struct {
 	// (VOD) – Springen/Fortsetzen an jede Stelle, FFmpeg startet bei Bedarf neu.
 	Duration float64 `json:"duration,omitempty"`
 	Reason   string  `json:"reason"`
+	// Live: Livestream einer Senderliste – fortlaufende Liste mit gleitendem
+	// Fenster (StartLive), keine Startstelle, keine Laufzeit.
+	Live bool `json:"live,omitempty"`
 }
 
 // HLSAudioCopy: Tonformat kann unverändert in fMP4-HLS übernommen werden

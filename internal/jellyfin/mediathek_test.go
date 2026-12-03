@@ -1,9 +1,12 @@
 package jellyfin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/jpeg"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -166,11 +169,12 @@ func TestMediathekOrder(t *testing.T) {
 		t.Fatalf("Staffeln: %v", names(seasons))
 	}
 	eps := items(e.json("GET", "/Shows/"+show+"/Episodes", tok, nil))
-	if len(eps) != 3 || eps[0]["Name"] != "Folge 3" || eps[2]["Name"] != "Folge 1" {
+	// neueste Staffel oben, darin Folge 1, 2, … (Sendefolge)
+	if len(eps) != 3 || eps[0]["Name"] != "Folge 3" || eps[1]["Name"] != "Folge 1" || eps[2]["Name"] != "Folge 2" {
 		t.Fatalf("Folgen: %v", names(eps))
 	}
-	queue := items(e.json("GET", "/Shows/"+show+"/Episodes?StartItemId="+eps[2]["Id"].(string), tok, nil))
-	if len(queue) != 3 || queue[0]["Name"] != "Folge 1" || queue[1]["Name"] != "Folge 2" {
+	queue := items(e.json("GET", "/Shows/"+show+"/Episodes?StartItemId="+eps[1]["Id"].(string), tok, nil))
+	if len(queue) != 3 || queue[0]["Name"] != "Folge 1" || queue[1]["Name"] != "Folge 2" || queue[2]["Name"] != "Folge 3" {
 		t.Fatalf("Wiedergabeliste: %v", names(queue))
 	}
 }
@@ -229,4 +233,116 @@ func TestLivestreamCSP(t *testing.T) {
 	if strings.Contains(csp, "script-src") || strings.Contains(csp, "img-src 'self' data: blob: *") {
 		t.Fatalf("CSP zu weit: %s", csp)
 	}
+}
+
+// TestSenderlisteLive: Sender einer Senderliste als MPEG-TS (Sat-Receiver):
+// endlose Quelle ohne Direktwiedergabe, master.m3u8 startet Live-HLS (sofort,
+// ohne CODECS); die Folge hat keine Nummer.
+func TestSenderlisteLive(t *testing.T) {
+	ff, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg fehlt")
+	}
+	src := filepath.Join(t.TempDir(), "sender.ts")
+	if b, err := exec.Command(ff, "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=25", "-f", "lavfi", "-i", "sine=sample_rate=48000",
+		"-t", "12", "-c:v", "libx264", "-preset", "ultrafast", "-g", "12", "-pix_fmt", "yuv420p", "-c:a", "ac3", "-f", "mpegts", src).CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg: %v %s", err, b)
+	}
+	data, _ := os.ReadFile(src)
+	box := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		chunk := len(data) / 120 / 188 * 188
+		for i := 0; i < len(data); i += chunk {
+			if _, err := w.Write(data[i:min(i+chunk, len(data))]); err != nil {
+				return
+			}
+			w.(http.Flusher).Flush()
+			time.Sleep(100 * time.Millisecond)
+		}
+	}))
+	defer box.Close()
+	e := newEnv(t)
+	e.s.HLS = stream.NewHLSManager(ff, filepath.Join(e.dir, "hls"), 2)
+	defer e.s.HLS.StopAll()
+	if fp, err := exec.LookPath("ffprobe"); err == nil {
+		e.s.FFprobe = fp
+	}
+	cfg := *e.s.Cfg()
+	cfg.Mediathek = config.Mediathek{Enabled: true}
+	e.s.SetCfg(cfg)
+	e.s.Lib.SyncMediathek(config.MediathekLibraryID, []library.MediathekEntry{{Abo: "a1", Show: "Live-TV", Key: "l1", Title: "Pro 7 HD",
+		Season: 1, Episode: 1, Time: time.Now().Unix(), URL: box.URL + "/1:0:19:EF10:421:1:C00000:0:0:0:", Live: true, List: true}},
+		map[string]bool{"a1": true}, map[string]bool{"a1": true})
+	items, _ := e.s.Lib.Items(library.Query{Kind: "episode", Title: "Pro 7 HD"})
+	tok := e.login("anna")
+	id := makeID(kItem, uint64(items[0].ID))
+	now := time.Now().Unix()
+	e.s.Lib.SetLiveNow(items[0].ID, library.LiveNow{Title: "Wer wird Millionär?", Text: "Quiz", Start: now - 60, End: now + 3600})
+	if it := e.json("GET", "/Users/"+userID("anna")+"/Items/"+id, tok, nil); it["IndexNumber"] != nil || it["CanDownload"] != false ||
+		!strings.Contains(fmt.Sprint(it["Overview"]), "Wer wird Millionär?") {
+		t.Fatalf("Folge: IndexNumber %v, CanDownload %v, Overview %v", it["IndexNumber"], it["CanDownload"], it["Overview"])
+	}
+	pi := e.json("POST", "/Items/"+id+"/PlaybackInfo", tok, map[string]any{"DeviceProfile": map[string]any{
+		"DirectPlayProfiles": []any{map[string]any{"Container": "ts", "Type": "Video"}}}})
+	s := pi["MediaSources"].([]any)[0].(map[string]any)
+	tu, _ := s["TranscodingUrl"].(string)
+	if s["SupportsDirectPlay"] != false || s["IsInfiniteStream"] != true || !strings.Contains(tu, "master.m3u8") {
+		t.Fatalf("Quelle: %v", s)
+	}
+	resp, err := http.Get(e.ts.URL + tu)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(string(b), "/index.m3u8") {
+		t.Fatalf("master (%d): %s", resp.StatusCode, b)
+	}
+	job := strings.Split(strings.Split(string(b), "hls/")[1], "/")[0]
+	if j, ok := e.s.HLS.Get(job); !ok || !j.Decision.Live || j.Decision.Mode != stream.ModeTranscode {
+		t.Fatalf("Job %q: %+v", job, j)
+	}
+}
+
+// TestLivestreamSerie: Serie nur aus einem Livestream der TV-Mediathek –
+// Beschreibung, Cover und Banner der laufenden Sendung (nicht die einer
+// gleichnamigen Serie aus TMDb).
+func TestLivestreamSerie(t *testing.T) {
+	e := newEnv(t)
+	cfg := *e.s.Cfg()
+	cfg.Mediathek = config.Mediathek{Enabled: true}
+	e.s.SetCfg(cfg)
+	e.s.Lib.SyncMediathek(config.MediathekLibraryID, []library.MediathekEntry{{Abo: "a1", Show: "Phoenix", Key: "p1", Title: "phoenix Livestream",
+		Channel: "PHOENIX", Time: 1, URL: "https://example.org/phoenix/master.m3u8", Live: true}}, map[string]bool{"a1": true}, map[string]bool{"a1": true})
+	eps, _ := e.s.Lib.Items(library.Query{Kind: "episode"})
+	write := func(name string, w, h int) string {
+		var b bytes.Buffer
+		_ = jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, w, h)), nil)
+		p := filepath.Join(e.dir, name)
+		_ = os.WriteFile(p, b.Bytes(), 0o644)
+		return p
+	}
+	pic, cover := write("bild.jpg", 64, 36), write("cover.jpg", 40, 60)
+	now := time.Now().Unix()
+	e.s.Lib.SetLiveNow(eps[0].ID, library.LiveNow{Title: "phoenix runde", Text: "Diskussion", Start: now - 60, End: now + 1800,
+		Image: pic, Poster: cover, Show: eps[0].ShowID})
+	tok := e.login("anna")
+	sh := e.json("GET", "/Users/"+userID("anna")+"/Items/"+makeID(kShow, uint64(eps[0].ShowID)), tok, nil)
+	if ov := fmt.Sprint(sh["Overview"]); !strings.HasPrefix(ov, "Jetzt ") || !strings.Contains(ov, "Diskussion") {
+		t.Fatalf("Overview: %v", sh["Overview"])
+	}
+	if p := e.h.imagePath(entry{kind: kShow, sh: mustShow(t, e, eps[0].ShowID)}, "Primary"); p != cover {
+		t.Fatalf("Cover: %q", p)
+	}
+	if p := e.h.imagePath(entry{kind: kShow, sh: mustShow(t, e, eps[0].ShowID)}, "Backdrop"); p != pic {
+		t.Fatalf("Banner: %q", p)
+	}
+}
+
+func mustShow(t *testing.T, e *env, id int) library.Show {
+	t.Helper()
+	sh, ok := e.s.Lib.Show(id)
+	if !ok {
+		t.Fatalf("Serie %d fehlt", id)
+	}
+	return sh
 }
