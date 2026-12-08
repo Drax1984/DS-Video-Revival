@@ -1,6 +1,6 @@
 # Kompatibilität
 
-Stand: 0.7.1. ✔ = im Feldtest mit der Original-App bestätigt.
+Stand: 0.7.2. ✔ = im Feldtest mit der Original-App bestätigt.
 
 ## Clients
 

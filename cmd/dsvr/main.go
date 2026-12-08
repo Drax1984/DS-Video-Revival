@@ -182,6 +182,7 @@ func cmdServe(args []string) error {
 	srv.Mediathek.EPGDir = filepath.Join(cfg.DataDir, "cache", "epg")
 	srv.Mediathek.ListDir = filepath.Join(cfg.DataDir, "playlists") // hochgeladene Senderlisten
 	srv.Mediathek.LogoIndexFile = filepath.Join(cfg.DataDir, "cache", "senderlogos.json")
+	srv.Mediathek.EpisodeFile = filepath.Join(cfg.DataDir, "cache", "mediathek-folgen.json") // Staffel/Folge laut Sender
 	srv.Mediathek.FFmpeg = func() string { return srv.HLS.FFmpeg }
 	srv.Mediathek.OnChange = func() { srv.Meta.Trigger() }
 	srv.Meta = metadata.NewEngine(lib)

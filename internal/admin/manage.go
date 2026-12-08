@@ -128,6 +128,74 @@ func (h *Handler) setEdit(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	writeJSON(w, map[string]any{"ok": true, "title": title, "custom_title": custom, "meta": info, "auto": auto, "edit": edit})
 }
 
+// setOrder: Reihenfolge der Folgen einer TV-Mediathek-Serie von Hand –
+// Staffel/Folge setzen (belegter Platz: die folgenden rücken weiter), eine Folge in
+// ihrer Staffel nach oben/unten schieben oder die Serie zurücksetzen.
+func (h *Handler) setOrder(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+	if r.Method != http.MethodPost {
+		jsonErr(w, http.StatusMethodNotAllowed, "POST")
+		return
+	}
+	var req struct {
+		ID      int  `json:"id"`
+		Season  *int `json:"season"`
+		Episode *int `json:"episode"`
+		Move    int  `json:"move"`
+		ShowID  int  `json:"show_id"`
+		Reset   bool `json:"reset"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<12)).Decode(&req); err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if req.Reset {
+		sh, ok := h.S.Lib.Show(req.ShowID)
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		changed, err := h.S.Lib.ResetOrder(req.ShowID)
+		if err != nil {
+			jsonErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if changed {
+			log.Printf("admin: Reihenfolge von „%s“ wieder automatisch (%s)", sh.DisplayTitle(), sess.Account)
+		}
+		writeJSON(w, map[string]any{"ok": true, "changed": changed})
+		return
+	}
+	it, ok := h.S.Lib.Item(req.ID)
+	if !ok {
+		http.NotFound(w, r)
+		return
+	}
+	from := fmt.Sprintf("S%dE%d", it.Season, it.Episode)
+	var err error
+	changed := true
+	switch {
+	case req.Move != 0:
+		dir := 1
+		if req.Move < 0 {
+			dir = -1
+		}
+		changed, err = h.S.Lib.MoveEpisode(req.ID, dir)
+	case req.Season != nil && req.Episode != nil:
+		err = h.S.Lib.SetPlace(req.ID, *req.Season, *req.Episode)
+	default:
+		err = errors.New("Staffel und Folge fehlen")
+	}
+	if err != nil {
+		jsonErr(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	it, _ = h.S.Lib.Item(req.ID)
+	if to := fmt.Sprintf("S%dE%d", it.Season, it.Episode); changed && to != from {
+		log.Printf("admin: Folge „%s“ (%s) von %s auf %s (%s)", it.EpisodeTitle(), it.Show, from, to, sess.Account)
+	}
+	writeJSON(w, map[string]any{"ok": true, "changed": changed, "season": it.Season, "episode": it.Episode})
+}
+
 // recycleDir: Papierkorb des freigegebenen Ordners (/volumeX/share/#recycle),
 // sofort nutzbar nur, wenn er in DSM aktiviert ist (Ordner vorhanden).
 func recycleDir(p string) (string, string, bool) {

@@ -55,6 +55,8 @@ type Item struct {
 	CustomTitle string `json:"custom_title,omitempty"`
 	// Edit: weitere von Hand geänderte Angaben (Jahr, Beschreibung, Darsteller).
 	Edit *Edit `json:"edit,omitempty"`
+	// Pin: Staffel/Folge einer TV-Mediathek-Folge von Hand (order.go).
+	Pin *Pin `json:"pin,omitempty"`
 	// CustomPoster/CustomBackdrop: in der Weboberfläche hochgeladenes Cover
 	// bzw. Banner (haben Vorrang vor lokalen Bildern und Metadaten).
 	CustomPoster   string `json:"custom_poster,omitempty"`

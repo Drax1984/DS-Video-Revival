@@ -1,6 +1,7 @@
 package mediathek
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha1"
 	"encoding/hex"
@@ -325,6 +326,11 @@ func (m *Manager) epgFetch(ctx context.Context, key string) epgResult {
 
 // apiGet: JSON abrufen (öffentliche Adressen nur nach publicHost).
 func (m *Manager) apiGet(ctx context.Context, raw string, hdr map[string]string, private bool) ([]byte, int, error) {
+	return m.apiDo(ctx, http.MethodGet, raw, nil, hdr, private)
+}
+
+// apiDo wie apiGet, auch mit Methode und Inhalt (z.B. POST an GraphQL).
+func (m *Manager) apiDo(ctx context.Context, method, raw string, body []byte, hdr map[string]string, private bool) ([]byte, int, error) {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return nil, 0, fmt.Errorf("ungültige Adresse")
@@ -341,7 +347,11 @@ func (m *Manager) apiGet(ctx context.Context, raw string, hdr map[string]string,
 			return m.publicHost(req.Context(), req.URL)
 		}
 	}
-	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	var rd io.Reader
+	if body != nil {
+		rd = bytes.NewReader(body)
+	}
+	req, _ := http.NewRequestWithContext(ctx, method, u.String(), rd)
 	req.Header.Set("User-Agent", m.Client.UserAgent)
 	req.Header.Set("Accept", "application/json")
 	for k, v := range hdr {

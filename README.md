@@ -102,7 +102,8 @@ das Paket startet nach dem Update wieder von selbst, die Apps verbinden sich wie
 
 | Version | Datum | |
 |---|---|---|
-| **0.7.1** | 03.12.2026 | Eigene Senderliste (M3U, z.B. vom Sat-Receiver) mit laufendem Programm, Staffeln und Folgen der TV-Mediathek in Sendefolge, Titel/Jahr/Beschreibung/Darsteller von Hand, Livestreams auf Android TV, Full HD bei HLS |
+| **0.7.2** | 08.12.2026 | TV-Mediathek: Staffel und Folge wie beim Sender (ZDF-Serien wie in der ZDF-Mediathek, z.B. „Staffel 18, Folge 1“), Reihenfolge der Folgen von Hand änderbar |
+| 0.7.1 | 03.12.2026 | Eigene Senderliste (M3U, z.B. vom Sat-Receiver) mit laufendem Programm, Staffeln und Folgen der TV-Mediathek in Sendefolge, Titel/Jahr/Beschreibung/Darsteller von Hand, Livestreams auf Android TV, Full HD bei HLS |
 | 0.7.0 | 30.11.2026 | DS video für Samsung-TV (Tizen), Cover und Banner von Hand, „Angemeldet bleiben“, Fortsetzen bei „Nein“ korrigiert |
 | 0.6.9 | 29.11.2026 | TV-Mediatheken (ARD, ZDF, arte u.a. abonnieren, auch Livestreams), Übernahme aus Video Station, Fortsetzen in DS video für Android TV, Wiedergabe bricht nicht mehr ab |
 | 0.6.8 | 24.11.2026 | Weboberfläche von unterwegs (auch QuickConnect), DS video wieder schnell wie in 0.6.6 (4K), Android: Downloads, Menü, externer Player (VLC) |

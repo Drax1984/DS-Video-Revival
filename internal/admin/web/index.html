@@ -284,6 +284,8 @@
           <form id="titleForm" class="editform">
             <label class="grow">Titel <input name="title" id="dTitleIn" maxlength="200" placeholder="Titel (leer = automatisch)"></label>
             <label>Jahr <input name="year" id="dYearIn" type="number" min="1870" max="2100" class="num" placeholder="–"></label>
+            <label class="dplace" hidden>Staffel <input name="season" id="dSeasonIn" type="number" min="0" max="9999" class="num" title="Ist der Platz belegt, rücken die folgenden Folgen eine Nummer weiter."></label>
+            <label class="dplace" hidden>Folge <input name="episode" id="dEpisodeIn" type="number" min="1" max="9999" class="num" title="Ist der Platz belegt, rücken die folgenden Folgen eine Nummer weiter."></label>
             <label class="full">Beschreibung <textarea name="summary" id="dSummaryIn" rows="5" maxlength="10000" placeholder="leer = automatisch"></textarea></label>
             <label class="full">Darsteller <input name="actors" id="dActorsIn" maxlength="4000" placeholder="Namen, mit Komma getrennt (leer = automatisch)"></label>
             <div class="row wrap full"><button type="submit">Speichern</button><button type="button" id="dTitleReset" class="secondary">Automatisch</button></div>

@@ -2,6 +2,26 @@
 
 Installationspakete: [Releases](../../releases). Welches Paket für welche NAS: [README](README.md#welches-paket-für-welche-synology).
 
+## 0.7.2 – 08.12.2026
+
+- **TV-Mediathek: Staffel und Folge wie beim Sender.** Beim ZDF fragt DS Video Revival die offizielle Staffel und
+  Folge in der ZDF-Mediathek ab (`api.zdf.de/graphql`, `episodeInfo`; Zugang wie die ZDF-App). Bisher standen
+  ZDF-Serien nach Jahren, weil die Filmliste dort keine Nummern im Titel führt – „Die Bergretter“ hatte „Staffel
+  2026“ mit Folgen in anderer Reihenfolge als in der ZDF-Mediathek („Staffel 18, Folge 1 Stimmen der Vergangenheit,
+  Folge 2 Fehltritt …“), dazu später gesendete ältere Folgen. Die Antwort wird je Sendung auf der NAS
+  zwischengespeichert (`cache/mediathek-folgen.json`: gefundene Nummern 30 Tage, ohne Nummer 7 Tage), höchstens
+  300 Abfragen je Abgleich, zehn Sendungen je Anfrage.
+  - Offizielle Nummern gelten, wenn mindestens die Hälfte der Sendungen einer Serie eine trägt (vom Sender oder aus
+    dem Titel, z.B. „(S12/E08)“ bei der ARD); bisher mussten es alle sein. Sendungen ohne Nummer (Trailer, Extras)
+    kommen in Staffel 0 (DS video: „Sonderfolgen“), doppelte Nummern ans Ende ihrer Staffel. Ohne Nummern bleibt es
+    bei Staffel = Jahr der Ausstrahlung.
+  - Dieselbe Sendungsseite zweimal in der Filmliste (z.B. mit Zusatz im Titel) erscheint nur einmal (außer wenn
+    Fassungen mit Audiodeskription und Gebärdensprache als eigene Folgen gezeigt werden).
+- **TV-Mediathek: Reihenfolge von Hand.** In der Weboberfläche schiebt ▲▼ eine Folge in ihrer Staffel nach oben
+  bzw. unten; unter „Angaben“ (✎) lassen sich Staffel und Folge setzen – ist der Platz belegt, rücken die folgenden
+  Folgen eine Nummer weiter. Die Plätze gelten in allen Apps und bleiben bei jedem Abgleich erhalten; „Reihenfolge
+  automatisch“ hebt sie für die Serie auf. Nicht für Senderlisten und Livestreams.
+
 ## 0.7.1 – 03.12.2026
 
 - **TV-Mediatheken: eigene Senderliste (M3U/M3U8):** Im Reiter „TV-Mediatheken“ lässt sich eine IPTV-Liste

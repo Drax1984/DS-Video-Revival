@@ -369,10 +369,16 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 			Released string     `json:"released,omitempty"`
 			Still    string     `json:"still,omitempty"`
 			Files    []fileInfo `json:"files"`
+			// Reihenfolge von Hand (TV-Mediathek): verschiebbar, Platz festgelegt
+			Orderable bool `json:"orderable,omitempty"`
+			Pinned    bool `json:"pinned,omitempty"`
 		}
 		var list []ep
+		orderable := false
 		for _, e := range eps {
-			x := ep{ID: e.ID, Season: e.Season, Episode: e.Episode, Title: e.EpisodeTitle(), Files: h.fileInfos(e, sess.Account, caps)}
+			x := ep{ID: e.ID, Season: e.Season, Episode: e.Episode, Title: e.EpisodeTitle(), Files: h.fileInfos(e, sess.Account, caps),
+				Orderable: newest && !isList && h.S.Lib.Orderable(e.ID), Pinned: e.Pin != nil}
+			orderable = orderable || x.Orderable
 			if m := e.Info(); m != nil && !m.NotFound { // mit Angaben von Hand
 				x.Summary, x.Released = m.Summary, m.Released
 				x.Still = imgURL("episode", e.ID, "backdrop", m.Backdrop)
@@ -384,7 +390,8 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 		writeJSON(w, map[string]any{"id": sh.ID, "kind": "tvshow", "title": sh.DisplayTitle(), "custom_title": sh.CustomTitle, "custom_poster": sh.CustomPoster != "", "custom_backdrop": sh.CustomBackdrop != "", "meta": sh.Info(), "fsk": fsk, "fsk_manual": fskManual,
 			"auto": sh.AutoInfo(), "edit": sh.Edit,
 			"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey("tvshow", sh.ID)],
-			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest, "list": isList})
+			"poster":    imgURL("tvshow", sh.ID, "poster", p), "backdrop": imgURL("tvshow", sh.ID, "backdrop", bd), "episodes": list, "newest_first": newest, "list": isList,
+			"orderable": orderable, "pinned": orderable && h.S.Lib.HasPins(sh.ID)})
 		return
 	}
 	it, ok := h.lib(sess).Item(id)
@@ -402,7 +409,7 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 	}
 	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": title, "show": show, "season": it.Season, "episode": it.Episode, "custom_title": it.CustomTitle, "custom_poster": it.CustomPoster != "", "custom_backdrop": it.CustomBackdrop != "", "year": metaYear(it.Info(), it.Year),
 		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Info(), "fsk": fsk, "fsk_manual": fskManual, "auto": it.AutoInfo(), "edit": it.Edit,
-		"show_id":   it.ShowID,
+		"show_id": it.ShowID, "orderable": it.Kind == "episode" && h.S.Lib.Orderable(it.ID), "pinned": it.Pin != nil,
 		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0 && !h.remoteItem(it), "recycle": recycleAvailable(h.firstFilePath(it)),
 		"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey(it.Kind, it.ID)],
 		"poster":    imgURL(it.Kind, it.ID, "poster", it.PosterPath()), "backdrop": imgURL(it.Kind, it.ID, "backdrop", it.BackdropPath()),

@@ -533,10 +533,19 @@
     $("#dYearIn").value = e.year || a.year || "";
     $("#dSummaryIn").value = e.summary || a.summary || "";
     $("#dActorsIn").value = (e.actors || a.actors || []).join(", ");
-    const manual = [d.custom_title && t("Titel"), e.year && t("Jahr"), e.summary && t("Beschreibung"), e.actors && e.actors.length && t("Darsteller")].filter(Boolean);
+    // TV-Mediathek: Staffel/Folge (Platz) von Hand
+    const place = d.kind === "episode" && !!d.orderable;
+    $$(".dplace").forEach((l) => { l.hidden = !place; });
+    $("#dSeasonIn").value = place ? d.season : ""; $("#dEpisodeIn").value = place ? d.episode : "";
+    const manual = [d.custom_title && t("Titel"), e.year && t("Jahr"), e.summary && t("Beschreibung"), e.actors && e.actors.length && t("Darsteller"), place && d.pinned && t("Staffel/Folge")].filter(Boolean);
     $("#dTitleMsg").textContent = manual.length ? t("Von Hand: {0}", manual.join(", ")) : t("automatisch (Dateiname bzw. Metadaten)");
     const save = async (body) => {
       try {
+        const s = +$("#dSeasonIn").value, ep = +$("#dEpisodeIn").value;
+        if (place && !body.reset && $("#dSeasonIn").value !== "" && $("#dEpisodeIn").value !== "" && (s !== d.season || ep !== d.episode)) {
+          await api("order", { method: "POST", body: JSON.stringify({ id: d.id, season: s, episode: ep }) });
+        }
+        delete body.reset;
         await api("edit", { method: "POST", body: JSON.stringify(Object.assign({ kind: d.kind, id: d.id }, body)) });
         const r = await openDetail(d.kind, d.id); // alles neu zeigen (Titel, Jahr, Beschreibung, Folgen)
         const e2 = lib.find((x) => x.id === d.id && x.kind === d.kind); if (e2 && r) { e2.title = r.title; renderGrid(); }
@@ -548,7 +557,7 @@
       save({ title: $("#dTitleIn").value.trim(), year: +$("#dYearIn").value || 0, summary: $("#dSummaryIn").value,
         actors: $("#dActorsIn").value.split(",").map((x) => x.trim()).filter(Boolean) });
     };
-    $("#dTitleReset").onclick = () => save({ title: "", year: 0, summary: "", actors: [] });
+    $("#dTitleReset").onclick = () => save({ title: "", year: 0, summary: "", actors: [], reset: true });
   }
 
   // Cover und Banner von Hand (gelten auch in den DS-video- und Jellyfin-Apps)
@@ -698,13 +707,33 @@
   function renderEpisodes(d) {
     const seasons = {};
     (d.episodes || []).forEach((e) => (seasons[e.season] = seasons[e.season] || []).push(e));
+    // TV-Mediathek: Reihenfolge von Hand (▲▼ in der Staffel, Staffel/Folge über ✎)
+    const ord = !!(me && me.admin && d.orderable && !d.list);
+    const bar = ord ? `<div class="ordbar"><span class="muted">${esc(t("Reihenfolge: ▲▼ verschiebt eine Folge in ihrer Staffel, Staffel und Folge setzt ✎."))}</span>${d.pinned ? `<button type="button" class="secondary" id="dOrderReset">${esc(t("Reihenfolge automatisch"))}</button>` : ""}<span id="dOrderMsg" class="muted"></span></div>` : "";
     // Senderliste (d.list): nur die Namen der Sender, ohne Staffel und Nummer
-    $("#dEpisodes").innerHTML = Object.keys(seasons).sort((a, b) => (d.newest_first ? b - a : a - b)).map((s) => `<div class="season">${d.list ? "" : `<h4>${esc(t("Staffel {0}", s))}</h4>`}${seasons[s].map((e) => {
+    $("#dEpisodes").innerHTML = bar + (Object.keys(seasons).sort((a, b) => (d.newest_first ? b - a : a - b)).map((s) => `<div class="season">${d.list ? "" : `<h4>${esc(+s === 0 && d.newest_first ? t("Staffel {0} (Extras)", s) : t("Staffel {0}", s))}</h4>`}${seasons[s].map((e, _, all) => {
       const f = (e.files || [])[0];
-      return `<div class="ep">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy">` : ""}<div class="eb"><div class="et">${d.list ? "" : e.episode + ". "}${esc(e.title || t("Folge {0}", e.episode))}</div>${e.summary ? `<p class="es">${esc(e.summary)}</p>` : ""}${f ? `<p class="etech">${esc(fileTech(e.files))}</p>` : ""}${f && f.position > 30 ? `<p>${esc(t("Gesehen bis {0}", fmtTime(f.position)))}</p>` : ""}</div>${me && me.admin ? `<button class="secondary epedit" data-epedit="${e.id}" title="${esc(t("Angaben der Folge bearbeiten"))}" aria-label="${esc(t("Angaben der Folge bearbeiten"))}">✎</button>` : ""}${f ? `<button data-play="${f.id}" data-start="${f.position > 30 ? f.position : 0}" data-title="${esc(d.title + " – " + (d.list ? e.title : "S" + e.season + "E" + e.episode))}">▶</button>` : ""}</div>`;
-    }).join("")}</div>`).join("") || `<p class="muted">${esc(t("Keine Folgen."))}</p>`;
+      const os = all.filter((x) => x.orderable); // erste/letzte verschiebbare Folge der Staffel
+      const mv = ord && e.orderable ? `<span class="epmove"><button type="button" class="secondary" data-move="-1" data-id="${e.id}" title="${esc(t("Nach oben"))}" aria-label="${esc(t("Nach oben"))}"${os[0] === e ? " disabled" : ""}>▲</button><button type="button" class="secondary" data-move="1" data-id="${e.id}" title="${esc(t("Nach unten"))}" aria-label="${esc(t("Nach unten"))}"${os[os.length - 1] === e ? " disabled" : ""}>▼</button></span>` : "";
+      return `<div class="ep">${e.still ? `<img src="${esc(e.still)}" alt="" loading="lazy">` : ""}<div class="eb"><div class="et">${d.list ? "" : e.episode + ". "}${esc(e.title || t("Folge {0}", e.episode))}${ord && e.pinned ? ` <span class="badge pin" title="${esc(t("Platz von Hand festgelegt"))}">${esc(t("von Hand"))}</span>` : ""}</div>${e.summary ? `<p class="es">${esc(e.summary)}</p>` : ""}${f ? `<p class="etech">${esc(fileTech(e.files))}</p>` : ""}${f && f.position > 30 ? `<p>${esc(t("Gesehen bis {0}", fmtTime(f.position)))}</p>` : ""}</div>${mv}${me && me.admin ? `<button class="secondary epedit" data-epedit="${e.id}" title="${esc(t("Angaben der Folge bearbeiten"))}" aria-label="${esc(t("Angaben der Folge bearbeiten"))}">✎</button>` : ""}${f ? `<button data-play="${f.id}" data-start="${f.position > 30 ? f.position : 0}" data-title="${esc(d.title + " – " + (d.list ? e.title : "S" + e.season + "E" + e.episode))}">▶</button>` : ""}</div>`;
+    }).join("")}</div>`).join("") || `<p class="muted">${esc(t("Keine Folgen."))}</p>`);
     $$("[data-play]", $("#dEpisodes")).forEach((b) => b.addEventListener("click", () => play(+b.dataset.play, +b.dataset.start, b.dataset.title)));
     $$("[data-epedit]", $("#dEpisodes")).forEach((b) => b.addEventListener("click", () => openDetail("episode", +b.dataset.epedit)));
+    if (!ord) return;
+    // nach dem Verschieben die Liste neu laden, Fenster bleibt an der Stelle
+    const reorder = async (body, focus) => {
+      const y = $("#detail").scrollTop;
+      try {
+        const r = await api("order", { method: "POST", body: JSON.stringify(body) });
+        await openDetail("tvshow", d.id);
+        $("#detail").scrollTop = y;
+        if (focus) { const b = $(`[data-move="${focus.move}"][data-id="${focus.id}"]`, $("#dEpisodes")); if (b) b.focus(); }
+        if (r.changed === false) $("#dOrderMsg").textContent = body.reset ? "" : t(body.move < 0 ? "Schon ganz oben in der Staffel." : "Schon ganz unten in der Staffel.");
+      } catch (err) { $("#dOrderMsg").textContent = t(err.message); }
+    };
+    $$("[data-move]", $("#dEpisodes")).forEach((b) => b.addEventListener("click", () => reorder({ id: +b.dataset.id, move: +b.dataset.move }, { id: b.dataset.id, move: b.dataset.move })));
+    const rs = $("#dOrderReset");
+    if (rs) rs.addEventListener("click", () => reorder({ show_id: d.id, reset: true }));
   }
 
   $("#dClose").addEventListener("click", () => { $("#detail").hidden = true; });

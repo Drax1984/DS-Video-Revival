@@ -119,6 +119,9 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .editform{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}.editform label{display:flex;flex-direction:column;gap:4px}
 .editform .grow{flex:1 1 260px}.editform .full{flex:1 1 100%}.editform textarea{width:100%;box-sizing:border-box;resize:vertical;line-height:1.45}.editform .full input{max-width:none}
 .ep .epedit{padding:5px 9px;margin-right:6px}.backshow{cursor:pointer}
+.ep .epmove{display:flex;gap:4px;margin-right:6px;flex:0 0 auto}.ep .epmove button{padding:5px 8px;line-height:1}
+.ordbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:12px 0 4px;font-size:13px}.ordbar button{padding:5px 12px}
+.ep .badge.pin{font-size:11px;font-weight:500;vertical-align:middle}
 .imgedit{display:flex;gap:18px;flex-wrap:wrap;align-items:flex-start}
 .imgslot{display:flex;flex-direction:column;gap:8px;max-width:100%}
 .imgprev{background:var(--poster) center/cover no-repeat;border:1px solid var(--line);border-radius:6px}

@@ -53,6 +53,15 @@ type Manager struct {
 	epgCleaned time.Time
 	zdfTok     string
 	OnChange   func() // neue Folgen/Serien (Plakate suchen)
+	// Offizielle Staffel/Folge (zdfinfo.go)
+	EpisodeFile   string // Zwischenspeicher (leer = nur im Speicher)
+	ZDFGraphQLURL string // leer = zdfGraphQLURL (Tests)
+	ZDFTokenURL   string // leer = zdfAppTokenURL (Tests)
+	epMu          sync.Mutex
+	epCache       map[string]epInfo
+	epDirty       bool
+	zdfAppTok     string
+	zdfAppExp     int64
 
 	mu           sync.Mutex
 	status       Status
@@ -216,6 +225,14 @@ func (m *Manager) Sync(ctx context.Context) {
 				actx, cancel := context.WithTimeout(ctx, 90*time.Second)
 				es, err = m.fetchAbo(actx, cfg, a)
 				cancel()
+				if err == nil {
+					if !cfg.KeepVersions {
+						es = sameVideo(es)
+					}
+					nctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+					m.officialNumbers(nctx, es)
+					cancel()
+				}
 			}
 			if err != nil {
 				abos[a.ID] = AboStatus{Error: err.Error()}
@@ -228,6 +245,7 @@ func (m *Manager) Sync(ctx context.Context) {
 			entries = append(entries, es...)
 		}
 	}
+	m.saveEpisodeCache()
 	added, removed := m.Lib.SyncMediathek(config.MediathekLibraryID, entries, configured, loaded)
 	if cfg.Enabled || added > 0 || removed > 0 {
 		log.Printf("mediathek: %d Sendungen in %d Abos (%d neu, %d entfernt)", len(entries), len(loaded), added, removed)

@@ -150,3 +150,54 @@ func TestEditEndpoint(t *testing.T) {
 		t.Fatalf("zurücksetzen: %d %v", code, m)
 	}
 }
+
+// TestOrderEndpoint: Reihenfolge der TV-Mediathek von Hand über die
+// Weboberfläche (Platz setzen, verschieben, zurücksetzen; Filme abgelehnt).
+func TestOrderEndpoint(t *testing.T) {
+	root := t.TempDir()
+	_ = os.WriteFile(filepath.Join(root, "Film B (2001).mkv"), []byte("x"), 0o644)
+	lib, _ := library.Open(filepath.Join(t.TempDir(), "lib.json"))
+	if _, err := lib.Scan([]config.Folder{{Path: root, Type: "movie"}}); err != nil {
+		t.Fatal(err)
+	}
+	lib.SyncMediathek(config.MediathekLibraryID, []library.MediathekEntry{
+		{Abo: "a", Show: "Alpenwacht", Key: "1", Title: "Eins", Season: 18, Episode: 1, Time: 1767000000, URL: "https://x.example/1.mp4"},
+		{Abo: "a", Show: "Alpenwacht", Key: "2", Title: "Zwei", Season: 18, Episode: 2, Time: 1767600000, URL: "https://x.example/2.mp4"},
+	}, map[string]bool{"a": true}, map[string]bool{"a": true})
+	h := &Handler{S: &vs.Server{Lib: lib}}
+	sess := auth.Session{Account: "admin"}
+	post := func(body string) (int, map[string]any) {
+		rec := httptest.NewRecorder()
+		h.setOrder(rec, httptest.NewRequest("POST", "/dsvr/api/order", strings.NewReader(body)), sess)
+		var m map[string]any
+		_ = json.Unmarshal(rec.Body.Bytes(), &m)
+		return rec.Code, m
+	}
+	eps, _ := lib.Items(library.Query{Kind: "episode", SortBy: "season_desc"})
+	if len(eps) != 2 || eps[1].Title != "Zwei" {
+		t.Fatalf("Folgen: %+v", eps)
+	}
+	zwei, show := eps[1].ID, eps[1].ShowID
+	if code, m := post(`{"id":` + itoa(zwei) + `,"move":-1}`); code != 200 || m["episode"] != 1.0 || m["changed"] != true {
+		t.Fatalf("hoch: %d %v", code, m)
+	}
+	if code, m := post(`{"id":` + itoa(zwei) + `,"move":-1}`); code != 200 || m["changed"] != false {
+		t.Fatalf("ganz oben: %d %v", code, m)
+	}
+	if code, m := post(`{"id":` + itoa(zwei) + `,"season":17,"episode":3}`); code != 200 || m["season"] != 17.0 || m["episode"] != 3.0 {
+		t.Fatalf("Platz: %d %v", code, m)
+	}
+	if code, _ := post(`{"id":` + itoa(zwei) + `,"season":17,"episode":0}`); code != 400 {
+		t.Fatalf("Folge 0: %d", code)
+	}
+	movies, _ := lib.Items(library.Query{Kind: "movie"})
+	if code, _ := post(`{"id":` + itoa(movies[0].ID) + `,"move":1}`); code != 400 {
+		t.Fatalf("Film verschoben: %d", code)
+	}
+	if code, m := post(`{"show_id":` + itoa(show) + `,"reset":true}`); code != 200 || m["changed"] != true {
+		t.Fatalf("zurücksetzen: %d %v", code, m)
+	}
+	if it, _ := lib.Item(zwei); it.Season != 18 || it.Episode != 2 || it.Pin != nil {
+		t.Fatalf("automatisch: %+v", it)
+	}
+}

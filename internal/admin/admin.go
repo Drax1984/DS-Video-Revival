@@ -210,6 +210,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.setTitle(w, r, sess)
 	case "/dsvr/api/edit":
 		h.setEdit(w, r, sess)
+	case "/dsvr/api/order":
+		h.setOrder(w, r, sess)
 	case "/dsvr/api/image":
 		h.customImage(w, r, sess)
 	case "/dsvr/api/tree":
