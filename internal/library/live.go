@@ -15,8 +15,6 @@ type LiveNow struct {
 	Start, End            int64 // Unix-Sekunden
 	NextTitle             string
 	NextStart             int64
-	Image                 string // Bild der Sendung (nur Livestreams der TV-Mediathek), lokal
-	Poster                string // dasselbe hochkant (Cover der Serie)
 	Source                string // „ARD“, „ZDF“, „Receiver“
 	Show                  int    // Serie, die nur aus diesem Sender besteht (zeigt die Sendung auch)
 }
@@ -49,16 +47,8 @@ func (ix *Index) LiveNow(itemID int) (LiveNow, bool) {
 	return n, true
 }
 
-// LiveImage: Bild der laufenden Sendung, falls vorhanden und gültig.
-func (ix *Index) LiveImage(itemID int) string {
-	if n, ok := ix.LiveNow(itemID); ok && n.Image != "" && ValidImage(n.Image) {
-		return n.Image
-	}
-	return ""
-}
-
 // ShowLiveNow: laufende Sendung einer Serie, die nur aus einem Livestream
-// besteht (z.B. Abo „Arte“) – Beschreibung, Cover und Banner der Serie.
+// besteht (z.B. Abo „Arte“) – Beschreibung der Serie.
 func (ix *Index) ShowLiveNow(showID int) (LiveNow, bool) {
 	if showID == 0 {
 		return LiveNow{}, false
@@ -76,38 +66,6 @@ func (ix *Index) ShowLiveNow(showID int) (LiveNow, bool) {
 		return LiveNow{}, false
 	}
 	return ix.LiveNow(item)
-}
-
-// ShowLiveImage: Cover (backdrop=false) bzw. Banner der laufenden Sendung
-// einer solchen Serie, falls vorhanden und gültig.
-func (ix *Index) ShowLiveImage(showID int, backdrop bool) string {
-	n, ok := ix.ShowLiveNow(showID)
-	if !ok {
-		return ""
-	}
-	p := n.Poster
-	if backdrop {
-		p = n.Image
-	}
-	if p != "" && ValidImage(p) {
-		return p
-	}
-	return ""
-}
-
-// LiveImageFiles: Bilder, die noch gebraucht werden (alle gemerkten).
-func (ix *Index) LiveImageFiles() map[string]bool {
-	ix.liveMu.RLock()
-	defer ix.liveMu.RUnlock()
-	out := map[string]bool{}
-	for _, n := range ix.live {
-		for _, p := range []string{n.Image, n.Poster} {
-			if p != "" {
-				out[p] = true
-			}
-		}
-	}
-	return out
 }
 
 // Summary: Beschreibung für die Apps – „Jetzt 20:15–21:45: Titel“, Untertitel,
@@ -205,5 +163,36 @@ func (ix *Index) SetRemoteResolution(itemID, w, h int) {
 	}
 	if changed {
 		_ = ix.saveLocked()
+	}
+}
+
+// LearnLiveInput: Bildangaben eines Senders der Senderliste, wie FFmpeg sie
+// beim Livestream meldet (Codec, Halb-/Vollbilder, Größe). Senderlisten werden
+// nicht vorab analysiert (dauert, belegt den Tuner); beim nächsten Start kann
+// so Bild in Vollbildern (z.B. 720p50 der öffentlich-rechtlichen HD-Sender)
+// unverändert bleiben, statt neu kodiert zu werden – das entlastet die NAS.
+func (ix *Index) LearnLiveInput(src, codec, field string, w, h int, fps float64) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	changed := false
+	defer func() {
+		if changed {
+			_ = ix.saveLocked()
+		}
+	}()
+	for _, f := range ix.data.Files {
+		if f.Remote == nil || !f.Remote.List || f.Remote.URL != src {
+			continue
+		}
+		p := Probe{}
+		if f.Probe != nil {
+			p = *f.Probe
+		}
+		if p.OK && p.VideoCodec == codec && p.FieldOrder == field && p.Width == w && p.Height == h {
+			continue
+		}
+		p.VideoCodec, p.FieldOrder, p.Width, p.Height, p.FrameRate, p.OK = codec, field, w, h, fps, codec != ""
+		f.Probe = &p
+		changed = true
 	}
 }

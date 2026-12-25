@@ -37,11 +37,18 @@ type settingsView struct {
 	MaxTranscodes   int    `json:"max_transcodes"`
 	HWAccel         string `json:"hw_accel"`
 	SendPosterMtime bool   `json:"send_poster_mtime"`
-	ListenHTTP      string `json:"listen_http"`
-	ListenHTTPS     string `json:"listen_https"`
-	TLSCert         string `json:"tls_cert"`
-	TLSKey          string `json:"tls_key"`
-	Upstream        string `json:"upstream"`
+	// Umwandlung je Zugang (an = true) und Mindestgröße in MiB (0 = jede)
+	TranscodeWeb      bool   `json:"transcode_web"`
+	TranscodeDSVideo  bool   `json:"transcode_dsvideo"`
+	TranscodeJellyfin bool   `json:"transcode_jellyfin"`
+	TranscodeMinMB    int    `json:"transcode_min_mb"`
+	LiveQuality       string `json:"live_quality"`
+	LiveTVDirect      bool   `json:"live_tv_direct"`
+	ListenHTTP        string `json:"listen_http"`
+	ListenHTTPS       string `json:"listen_https"`
+	TLSCert           string `json:"tls_cert"`
+	TLSKey            string `json:"tls_key"`
+	Upstream          string `json:"upstream"`
 	// WebPort: Port der Weboberfläche (aus listen_http), 0 = unverändert.
 	WebPort         int  `json:"web_port"`
 	JellyfinEnabled bool `json:"jellyfin_enabled"`
@@ -72,6 +79,8 @@ func withPort(listen string, port int) string {
 func (h *Handler) view(c config.Config) settingsView {
 	return settingsView{TMDbKey: mask(c.TMDbKey), OMDbKey: mask(c.OMDbKey), MetaLanguage: c.MetaLanguage, FFmpeg: c.FFmpeg,
 		MaxTranscodes: c.MaxTranscodes, HWAccel: c.HWAccel, SendPosterMtime: c.SendPosterMtime, ListenHTTP: c.ListenHTTP,
+		TranscodeWeb: !c.Transcode.OffWeb, TranscodeDSVideo: !c.Transcode.OffDSVideo, TranscodeJellyfin: !c.Transcode.OffJellyfin,
+		TranscodeMinMB: c.Transcode.MinMB, LiveQuality: liveQuality(c.LiveQuality), LiveTVDirect: !c.LiveTVHLS,
 		ListenHTTPS: c.ListenHTTPS, TLSCert: c.TLSCert, TLSKey: c.TLSKey, Upstream: c.Upstream, WebPort: portOf(c.ListenHTTP),
 		JellyfinEnabled: c.JellyfinEnabled, JellyfinPort: c.JellyfinListenPort(), RunningWebPort: h.runningWebPort}
 }
@@ -160,6 +169,15 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 	c.ListenHTTP, c.ListenHTTPS, c.TLSCert, c.TLSKey, c.Upstream = listenHTTP, strings.TrimSpace(v.ListenHTTPS), strings.TrimSpace(v.TLSCert), strings.TrimSpace(v.TLSKey), strings.TrimSpace(v.Upstream)
 	c.JellyfinEnabled = v.JellyfinEnabled
 	c.JellyfinPort = v.JellyfinPort
+	c.Transcode = config.Transcode{OffWeb: !v.TranscodeWeb, OffDSVideo: !v.TranscodeDSVideo, OffJellyfin: !v.TranscodeJellyfin,
+		MinMB: min(max(v.TranscodeMinMB, 0), 1<<20)}
+	c.LiveTVHLS = !v.LiveTVDirect
+	switch v.LiveQuality {
+	case "full", "light":
+		c.LiveQuality = v.LiveQuality
+	default:
+		c.LiveQuality = ""
+	}
 	if c.JellyfinPort == config.JellyfinDefaultPort {
 		c.JellyfinPort = 0
 	}
@@ -182,7 +200,7 @@ func (h *Handler) settings(w http.ResponseWriter, r *http.Request) {
 				h.S.FFprobe = ff
 			}
 		}
-		h.S.HLS.MaxJobs, h.S.HLS.HWAccel = c.MaxTranscodes, c.HWAccel
+		h.S.HLS.MaxJobs, h.S.HLS.HWAccel, h.S.HLS.LiveQuality = c.MaxTranscodes, c.HWAccel, c.LiveQuality
 	}
 	if jfChanged && h.S.Jellyfin != nil {
 		h.S.Jellyfin.Apply()
@@ -244,4 +262,12 @@ func updateMenuPort(listen string) {
 			log.Printf("admin: Menüeintrag nicht aktualisiert: %v", err)
 		}
 	}
+}
+
+// liveQuality: Einstellung „Live-TV umwandeln“ für die Weboberfläche.
+func liveQuality(q string) string {
+	if q == "" {
+		return "auto"
+	}
+	return q
 }

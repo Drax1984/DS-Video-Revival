@@ -49,14 +49,14 @@ func TestEPGParse(t *testing.T) {
 	 {"title":{"short":"Tagesthemen"},"startDate":"2026-12-02T21:45:00Z","endDate":"2026-12-02T22:15:00Z"}]}`
 	r := parseARD([]byte(ard), now)
 	if r.err != nil || r.now.Title != "Tatort" || r.now.Subtitle != "Der Fall" || r.now.Text != "Kommissarin & Kollege\nermitteln." ||
-		r.now.NextTitle != "Tagesthemen" || r.image != "https://img.ard.de/bild.jpg?w=1280" {
+		r.now.NextTitle != "Tagesthemen" {
 		t.Fatalf("ARD: %+v", r)
 	}
 	zdf := `{"http://zdf.de/rels/cmdm/broadcasts":[{"title":"Volle Kanne","subtitle":null,"text":"<b>Pasta</b><br/>Teuer?",
 	 "airtimeBegin":"2026-12-02T21:05:00+01:00","airtimeEnd":"2026-12-02T22:30:00+01:00",
 	 "http://zdf.de/rels/image":{"layouts":{"276x155":"https://epg-image.zdf.de/a?layout=276x155","1280x720":"https://epg-image.zdf.de/a?layout=1280x720"}}}]}`
 	z := parseZDF([]byte(zdf), now)
-	if z.err != nil || z.now.Title != "Volle Kanne" || z.now.Text != "Pasta\nTeuer?" || z.image != "https://epg-image.zdf.de/a?layout=1280x720" {
+	if z.err != nil || z.now.Title != "Volle Kanne" || z.now.Text != "Pasta\nTeuer?" {
 		t.Fatalf("ZDF: %+v", z)
 	}
 	if z := parseZDF([]byte(strings.ReplaceAll(zdf, "22:30", "21:20")), now); z.now.Title != "" {
@@ -83,7 +83,7 @@ func TestEPGRound(t *testing.T) {
 	now := time.Now().UTC()
 	var pic bytes.Buffer
 	_ = jpeg.Encode(&pic, image.NewRGBA(image.Rect(0, 0, 64, 36)), nil)
-	var zdfCalls, boxCalls atomic.Int32
+	var zdfCalls, boxCalls, picCalls atomic.Int32
 	var srvURL string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
@@ -117,6 +117,7 @@ func TestEPGRound(t *testing.T) {
 			fmt.Fprintf(w, `{"events":[{"title":"Wer wird Millionär?","longdesc":"Quiz","begin_timestamp":%d,"duration_sec":7200}],"result":true}`,
 				now.Add(-time.Hour).Unix())
 		case strings.HasSuffix(r.URL.Path, ".jpg"):
+			picCalls.Add(1)
 			_, _ = w.Write(pic.Bytes())
 		default:
 			http.NotFound(w, r)
@@ -143,7 +144,7 @@ func TestEPGRound(t *testing.T) {
 		{ID: "a2", Topic: "Livestream"},
 	}}}
 	m := New(func() config.Config { return cfg }, lib, "test")
-	m.AllowPrivate, m.EPGDir = true, filepath.Join(dir, "epg")
+	m.AllowPrivate = true
 	m.epgRound(context.Background())
 
 	byTitle := map[string]library.Item{}
@@ -151,8 +152,8 @@ func TestEPGRound(t *testing.T) {
 	for _, it := range eps {
 		byTitle[it.Title] = it
 	}
-	if n, ok := lib.LiveNow(byTitle["Das Erste HD"].ID); !ok || n.Title != "Tatort" || n.Source != "ARD" || n.Image != "" {
-		t.Fatalf("Das Erste: %+v %v (Senderliste: kein Bild der Sendung)", n, ok)
+	if n, ok := lib.LiveNow(byTitle["Das Erste HD"].ID); !ok || n.Title != "Tatort" || n.Source != "ARD" {
+		t.Fatalf("Das Erste: %+v %v", n, ok)
 	}
 	if n, ok := lib.LiveNow(byTitle["RTL HD"].ID); !ok || n.Title != "Wer wird Millionär?" || n.NextTitle != "Nachtjournal" || n.Source != "Receiver" {
 		t.Fatalf("RTL: %+v %v", n, ok)
@@ -161,11 +162,15 @@ func TestEPGRound(t *testing.T) {
 		t.Fatal("IPcam mit Programm")
 	}
 	n, ok := lib.LiveNow(byTitle["ZDF Livestream"].ID)
-	if !ok || n.Title != "heute journal" || lib.LiveImage(byTitle["ZDF Livestream"].ID) == "" {
+	if !ok || n.Title != "heute journal" {
 		t.Fatalf("ZDF: %+v %v", n, ok)
 	}
+	// Bild der Sendung wird nicht geladen (Livestreams zeigen das Senderlogo)
+	if n := picCalls.Load(); n != 0 {
+		t.Fatalf("Bild der Sendung %d× geladen", n)
+	}
 	// Serie nur aus dem Livestream: zeigt die Sendung; die Senderliste nicht
-	if s, ok := lib.ShowLiveNow(byTitle["ZDF Livestream"].ShowID); !ok || s.Title != "heute journal" || lib.ShowLiveImage(byTitle["ZDF Livestream"].ShowID, true) == "" {
+	if s, ok := lib.ShowLiveNow(byTitle["ZDF Livestream"].ShowID); !ok || s.Title != "heute journal" {
 		t.Fatalf("Serie des Livestreams: %+v %v", s, ok)
 	}
 	if _, ok := lib.ShowLiveNow(byTitle["RTL HD"].ShowID); ok {

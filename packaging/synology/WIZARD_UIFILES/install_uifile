@@ -35,5 +35,19 @@
         ]
       }
     ]
+  },
+  {
+    "step_title": "FFmpeg 7",
+    "items": [
+      {
+        "desc": "DS Video Revival braucht für die Umwandlung (z.B. MKV, AVI, AC3- oder DTS-Ton), Live-TV, die Sendungen der TV-Mediatheken, Senderlogos und Vorschaubilder das Paket „FFmpeg 7“ der SynoCommunity. Ohne FFmpeg gibt es nur die Direktwiedergabe."
+      },
+      {
+        "desc": "Ist FFmpeg 7 noch nicht installiert: Nach der Installation zeigt die Weboberfläche von DS Video Revival (Hauptmenü → DS Video Revival) den Hinweis „FFmpeg fehlt“ mit dem Knopf „FFmpeg 7 installieren …“. Nach deiner Zustimmung lädt die NAS das Paket von SynoCommunity und installiert es über das Paket-Zentrum – ohne weitere Schritte."
+      },
+      {
+        "desc": "Oder von Hand: Paket-Zentrum → Einstellungen → Paketquellen → Hinzufügen (Name „SynoCommunity“, Ort „https://packages.synocommunity.com/“), danach unter „Community“ das Paket „FFmpeg 7“ installieren. DS Video Revival findet es von selbst."
+      }
+    ]
   }
 ]

@@ -38,7 +38,14 @@ type ListEntry struct {
 	Logo     string  // tvg-logo
 	Group    string  // group-title bzw. #EXTGRP
 	Duration float64 // aus #EXTINF; ≤ 0 = Livestream
+	// Program: Dienst im Transportstrom (#EXTVLCOPT:program=…), wenn der
+	// Receiver mehrere Programme in einem Strom sendet (z.B. PCTV Broadway).
+	Program int
 }
+
+// listFreqRe: Frequenz hinter dem Sendernamen („Das Erste HD @ 11493 MHz“,
+// Senderlisten von PCTV Broadway) – stört Logo- und Programmzuordnung.
+var listFreqRe = regexp.MustCompile(`(?i)\s*@\s*\d{2,6}(?:[.,]\d+)?\s*[MG]Hz\s*$`)
 
 // ParsedList: eingelesene Senderliste.
 type ParsedList struct {
@@ -69,7 +76,7 @@ func ParseList(b []byte) (ParsedList, error) {
 	}
 	var cur *ListEntry
 	seen := map[string]bool{}
-	urls := 0
+	urls, program := 0, 0
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		switch {
@@ -80,6 +87,8 @@ func ParseList(b []byte) (ParsedList, error) {
 		case strings.HasPrefix(line, "#EXTINF:"):
 			e := parseExtInf(line[len("#EXTINF:"):])
 			cur = &e
+		case strings.HasPrefix(strings.ToLower(line), "#extvlcopt:program="):
+			program, _ = strconv.Atoi(strings.TrimSpace(line[len("#EXTVLCOPT:program="):]))
 		case strings.HasPrefix(line, "#EXTGRP:"):
 			if cur != nil && cur.Group == "" {
 				cur.Group = strings.TrimSpace(line[len("#EXTGRP:"):])
@@ -91,7 +100,10 @@ func ParseList(b []byte) (ParsedList, error) {
 			if cur != nil {
 				e = *cur
 			}
-			cur = nil
+			if program > 0 {
+				e.Program = program
+			}
+			cur, program = nil, 0
 			if i := strings.IndexByte(line, '|'); i > 0 { // Kodi: „adresse|User-Agent=…“
 				line = line[:i]
 			}
@@ -139,6 +151,9 @@ func parseExtInf(s string) ListEntry {
 	head := s
 	if comma >= 0 {
 		head, e.Name = s[:comma], strings.TrimSpace(s[comma+1:])
+		if n := listFreqRe.ReplaceAllString(e.Name, ""); n != "" {
+			e.Name = n
+		}
 	}
 	dur := head
 	if i := strings.IndexAny(dur, " \t"); i >= 0 {
@@ -306,7 +321,8 @@ func ListEntries(l ParsedList, a config.MediathekAbo, at int64) []library.Mediat
 		}
 		h := sha1.Sum([]byte(e.URL))
 		me := library.MediathekEntry{Abo: a.ID, Show: a.ShowName(), Key: "l" + hex.EncodeToString(h[:8]), Title: e.Name,
-			Season: 1, Episode: len(out) + 1, Time: at - int64(len(out)), Summary: e.Group, URL: e.URL, Logo: e.Logo, Live: e.Duration <= 0, List: true}
+			Season: 1, Episode: len(out) + 1, Time: at - int64(len(out)), Summary: e.Group, URL: e.URL, Logo: e.Logo, Live: e.Duration <= 0, List: true,
+			Program: e.Program}
 		if e.Duration > 0 {
 			me.Duration = e.Duration
 		}

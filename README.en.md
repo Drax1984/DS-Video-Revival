@@ -34,7 +34,8 @@ address as DSM, no port needed, sign-in with your DSM account.
 
 - Synology NAS running **DSM 7.2 or later**
 - DSM (firmware) updates work as usual – no need to uninstall or reinstall DS Video Revival
-- For MKV/AVI, AC3/DTS audio, HEVC etc.: package **ffmpeg7** from [SynoCommunity](https://synocommunity.com)
+- For MKV/AVI, AC3/DTS audio, HEVC etc.: package **ffmpeg7** from [SynoCommunity](https://synocommunity.com) –
+  if it is missing, the web interface offers to install it automatically after you agree
   (package source `https://packages.synocommunity.com`). It is listed as a dependency: if it is missing, Package
   Center offers it during installation.
 

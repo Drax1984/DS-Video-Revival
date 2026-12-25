@@ -90,6 +90,9 @@ type Show struct {
 	// ChannelBackdrop: Banner aus den Senderlogos (Senderlisten), wenn weder
 	// hochgeladen noch aus den Metadaten.
 	ChannelBackdrop string `json:"channel_backdrop,omitempty"`
+	// Senderlogo zum Namen einer Serie nur aus Livestreams („ARD Live“ →
+	// ARD) – Vorlage für Plakat und Banner
+	ChannelLogo string `json:"channel_logo,omitempty"`
 }
 
 // WatchState per user and file.
@@ -106,7 +109,9 @@ type persisted struct {
 	Watch   map[string]map[int]WatchState `json:"watch"`             // account → file id → state
 	Played  map[string]map[int]int64      `json:"played,omitempty"`  // account → file id → zuletzt gestartet (Unix)
 	Ratings map[string]map[string]float64 `json:"ratings,omitempty"` // account → "movie:12" → eigene Bewertung 1–10
-	Version int                           `json:"version"`
+	// NetMounts: bekannte Netzwerkordner (Einhängepunkt → Angaben, netmount.go)
+	NetMounts map[string]NetMount `json:"net_mounts,omitempty"`
+	Version   int                 `json:"version"`
 }
 
 // Index is the in-memory library, persisted as JSON (DB-Schicht der PoC;
@@ -275,8 +280,9 @@ type ScanResult struct {
 }
 
 // Scan walks all folders: neue, geänderte und gelöschte Dateien werden erkannt.
-// Fehlende Wurzelordner (z.B. nicht eingehängtes Volume) führen NICHT zum
-// Löschen der Einträge.
+// Fehlende Wurzelordner (z.B. nicht eingehängtes Volume), nicht erreichbare
+// Netzwerkordner und Ordner mit Lesefehlern führen NICHT zum Löschen der
+// Einträge darunter.
 func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 	ix.mu.Lock()
 	if ix.scanning {
@@ -297,8 +303,35 @@ func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 	seen := map[string]found{}
 	var errs []string
 	reachable := map[string]bool{}
+	var roots []string
+	for _, fo := range folders {
+		roots = append(roots, filepath.Clean(fo.Path))
+	}
+	// Netzwerkordner, die nicht eingehängt sind (Gerät aus): nicht einlesen,
+	// nichts darunter löschen. Ebenso Ordner mit Lesefehlern.
+	known, cur := ix.netMountState(roots)
+	keep := map[string]bool{}
+	offline := func(p string) bool {
+		m, ok := known[p]
+		if !ok {
+			return false
+		}
+		if _, on := cur[p]; on {
+			return false
+		}
+		msg := "Netzwerkordner nicht erreichbar: " + p + " (" + m.Source + ")"
+		if t := netSince(m.Seen); t != "" {
+			msg += ", zuletzt verbunden " + t
+		}
+		errs = append(errs, msg+" – Titel bleiben erhalten")
+		keep[p] = true
+		return true
+	}
 	for _, fo := range folders {
 		root := filepath.Clean(fo.Path)
+		if offline(root) {
+			continue
+		}
 		if st, err := os.Stat(root); err != nil || !st.IsDir() {
 			errs = append(errs, "Ordner nicht lesbar: "+root+" ("+errString(err)+") – Berechtigung für den Paketbenutzer prüfen")
 			continue
@@ -308,12 +341,16 @@ func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 			if err != nil {
 				errs = append(errs, p+": "+err.Error())
 				if d != nil && d.IsDir() {
+					keep[filepath.Clean(p)] = true
 					return fs.SkipDir
 				}
 				return nil
 			}
 			if d.IsDir() {
 				if p != root && skipDir(d.Name()) {
+					return fs.SkipDir
+				}
+				if p != root && offline(filepath.Clean(p)) {
 					return fs.SkipDir
 				}
 				return nil
@@ -350,6 +387,9 @@ func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 		}
 		if configured[f.Folder] && !reachable[f.Folder] {
 			continue // Wurzel nicht erreichbar → nichts löschen
+		}
+		if configured[f.Folder] && keptUnder(f.Path, keep) {
+			continue // Netzwerkordner aus bzw. Lesefehler → nichts löschen
 		}
 		ix.removeFileLocked(id)
 		res.Removed++
@@ -389,12 +429,23 @@ func (ix *Index) Scan(folders []config.Folder) (ScanResult, error) {
 		ix.byPath[p] = file.ID
 		res.Added++
 	}
+	ix.rememberNetMountsLocked(roots, cur, now)
 	res.Total = len(ix.data.Files)
 	res.Errors = errs
 	res.Duration = time.Since(start)
 	ix.LastScan = time.Now()
 	ix.LastErr = errs
 	return res, ix.saveLocked()
+}
+
+// keptUnder: p liegt unter einem Ordner, dessen Inhalt erhalten bleibt.
+func keptUnder(p string, keep map[string]bool) bool {
+	for d := range keep {
+		if under(p, d) {
+			return true
+		}
+	}
+	return false
 }
 
 func errString(err error) string {

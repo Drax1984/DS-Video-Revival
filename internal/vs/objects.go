@@ -259,7 +259,7 @@ func additionalFor(c *Ctx, it library.Item, add []string, probe bool) map[string
 				a[k] = t
 			}
 		case "backdrop_mtime":
-			if t, ok := mtimeOf(itemBackdrop(c, it)); ok && c.S.Cfg().SendPosterMtime {
+			if t, ok := mtimeOf(it.BackdropPath()); ok && c.S.Cfg().SendPosterMtime {
 				a[k] = t
 			}
 		case "watched_ratio":
@@ -462,9 +462,6 @@ func emptyList(key string) handlerFunc {
 // auf (Feldtest 0.7.0-0011: erster Sender ohne Logo – kein einziges
 // Senderbild angefragt; bei „Tatort“ mit Bild für jede Folge alle).
 func episodePoster(c *Ctx, it library.Item) string {
-	if p := c.S.Lib.LiveImage(it.ID); p != "" { // Livestream: Bild der laufenden Sendung
-		return p
-	}
 	if p := it.PosterPath(); p != "" {
 		return p
 	}
@@ -480,38 +477,12 @@ func episodePoster(c *Ctx, it library.Item) string {
 	return ""
 }
 
-// itemBackdrop: Banner eines Objekts – bei Livestreams der TV-Mediathek das
-// Bild der laufenden Sendung.
-func itemBackdrop(c *Ctx, it library.Item) string {
-	if p := c.S.Lib.LiveImage(it.ID); p != "" && it.CustomBackdrop == "" {
-		return p
-	}
-	return it.BackdropPath()
-}
-
-// showImage: Cover bzw. Banner einer Serie – besteht sie nur aus einem
-// Livestream der TV-Mediathek (Abo „Arte“), das Bild der laufenden Sendung,
-// solange kein eigenes hochgeladen ist.
+// showImage: Cover bzw. Banner einer Serie.
 func showImage(c *Ctx, sh library.Show, backdrop bool) string {
-	if p := showLiveImage(c, sh, backdrop); p != "" {
-		return p
-	}
 	if backdrop {
 		return sh.BackdropPath()
 	}
 	return sh.PosterPath()
-}
-
-// showLiveImage: Bild der laufenden Sendung für eine solche Serie ("" sonst).
-func showLiveImage(c *Ctx, sh library.Show, backdrop bool) string {
-	custom := sh.CustomPoster
-	if backdrop {
-		custom = sh.CustomBackdrop
-	}
-	if custom != "" && library.ValidImage(custom) {
-		return ""
-	}
-	return c.S.Lib.ShowLiveImage(sh.ID, backdrop)
 }
 
 func showObject(c *Ctx, sh library.Show, add []string) map[string]any {

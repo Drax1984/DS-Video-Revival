@@ -11,13 +11,15 @@ import (
 // neben den Metadaten und überstehen daher jedes Neuladen und jeden Abgleich
 // der Mediathek; Info() liefert die Metadaten mit ihnen.
 type Edit struct {
-	Year    int      `json:"year,omitempty"`
-	Summary string   `json:"summary,omitempty"`
-	Actors  []string `json:"actors,omitempty"`
+	Year      int      `json:"year,omitempty"`
+	Summary   string   `json:"summary,omitempty"`
+	Actors    []string `json:"actors,omitempty"`
+	Directors []string `json:"directors,omitempty"` // Regie
+	Writers   []string `json:"writers,omitempty"`   // Drehbuch
 }
 
 func (e *Edit) empty() bool {
-	return e == nil || e.Year == 0 && e.Summary == "" && len(e.Actors) == 0
+	return e == nil || e.Year == 0 && e.Summary == "" && len(e.Actors) == 0 && len(e.Directors) == 0 && len(e.Writers) == 0
 }
 
 // apply: Metadaten mit den Angaben von Hand (Kopie; m bleibt unverändert).
@@ -40,6 +42,12 @@ func (e *Edit) apply(m *Meta) *Meta {
 	if len(e.Actors) > 0 {
 		c.Actors = append([]string(nil), e.Actors...)
 	}
+	if len(e.Directors) > 0 {
+		c.Directors = append([]string(nil), e.Directors...)
+	}
+	if len(e.Writers) > 0 {
+		c.Writers = append([]string(nil), e.Writers...)
+	}
 	return &c
 }
 
@@ -54,16 +62,18 @@ func (s Show) Info() *Meta { return s.Edit.apply(s.Meta) }
 // Auto: automatische Angaben (ohne die von Hand), zum Vergleich in der
 // Weboberfläche.
 type Auto struct {
-	Title   string   `json:"title"`
-	Year    int      `json:"year,omitempty"`
-	Summary string   `json:"summary,omitempty"`
-	Actors  []string `json:"actors,omitempty"`
+	Title     string   `json:"title"`
+	Year      int      `json:"year,omitempty"`
+	Summary   string   `json:"summary,omitempty"`
+	Actors    []string `json:"actors,omitempty"`
+	Directors []string `json:"directors,omitempty"`
+	Writers   []string `json:"writers,omitempty"`
 }
 
 func autoOf(m *Meta, title string, year int) Auto {
 	a := Auto{Title: title, Year: year}
 	if m != nil && !m.NotFound {
-		a.Summary, a.Actors = m.Summary, m.Actors
+		a.Summary, a.Actors, a.Directors, a.Writers = m.Summary, m.Actors, m.Directors, m.Writers
 		if y := metaYearOf(m); y > 0 {
 			a.Year = y
 		}
@@ -104,10 +114,12 @@ func (s Show) AutoInfo() Auto {
 
 // EditInput: Angaben aus der Weboberfläche (leer = automatisch).
 type EditInput struct {
-	Title   string
-	Year    int
-	Summary string
-	Actors  []string
+	Title     string
+	Year      int
+	Summary   string
+	Actors    []string
+	Directors []string
+	Writers   []string
 }
 
 // cleanNames: Namen getrimmt, ohne leere und doppelte.
@@ -169,7 +181,8 @@ func (ix *Index) SetEdit(kind string, id int, in EditInput) bool {
 	if t == auto.Title {
 		t = ""
 	}
-	e := &Edit{Year: in.Year, Summary: strings.TrimSpace(strings.ReplaceAll(in.Summary, "\r\n", "\n")), Actors: cleanNames(in.Actors)}
+	e := &Edit{Year: in.Year, Summary: strings.TrimSpace(strings.ReplaceAll(in.Summary, "\r\n", "\n")), Actors: cleanNames(in.Actors),
+		Directors: cleanNames(in.Directors), Writers: cleanNames(in.Writers)}
 	if e.Year == auto.Year {
 		e.Year = 0
 	}
@@ -178,6 +191,12 @@ func (ix *Index) SetEdit(kind string, id int, in EditInput) bool {
 	}
 	if sameNames(e.Actors, auto.Actors) {
 		e.Actors = nil
+	}
+	if sameNames(e.Directors, auto.Directors) {
+		e.Directors = nil
+	}
+	if sameNames(e.Writers, auto.Writers) {
+		e.Writers = nil
 	}
 	if e.empty() {
 		e = nil

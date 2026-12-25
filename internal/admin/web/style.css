@@ -47,7 +47,14 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .pwtoggle{position:absolute;right:4px;top:50%;transform:translateY(-50%);background:transparent;border:0;color:var(--muted);padding:5px 7px;line-height:0;border-radius:6px}
 .pwtoggle:hover,.pwtoggle:focus-visible{color:var(--fg);background:var(--subbar)}
 .pwtoggle .eye-off,.pwtoggle[aria-pressed="true"] .eye-on{display:none}.pwtoggle[aria-pressed="true"] .eye-off{display:inline}
-.libbar input[type=search]{flex:1 1 220px;min-width:0}
+.libbar input[type=search]{flex:1 1 220px;min-width:0}.libbar #playerSel{width:auto;flex:0 1 auto;max-width:100%}
+/* Filter der Mediathek: eigene Zeile in der Leiste, nur bei Bedarf offen */
+#filterBtn{flex:0 0 auto}#filterBtn.on{background:var(--accent);color:var(--accent-fg)}
+.filterbar{flex:1 1 100%;display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end;padding-top:8px;border-top:1px solid var(--line)}
+.filterbar .fsel{display:flex;flex-direction:column;gap:2px;margin:0;font-size:12px;color:var(--muted)}
+.filterbar .fsel select{display:block;margin:0;width:auto;max-width:240px;padding:5px 8px}
+.filterbar .fsel.on span{color:var(--accent);font-weight:600}.filterbar .fsel.on select{border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.filterbar .link{background:transparent;border:0;color:var(--accent);padding:6px 2px;text-decoration:underline}
 /* Handy: Die Kopfzeile scrollt weg (sie belegte im Hochformat ein Drittel des
    Bildschirms), die Leiste der Mediathek bleibt oben stehen – kompakt:
    Bibliotheken in einer waagrecht wischbaren Zeile, darunter Suche und Sortierung. */
@@ -59,6 +66,7 @@ label .pwwrap input{margin-top:0;padding-right:42px}
   .libbar .seg button{flex:0 0 auto;padding:6px 12px}
   .libbar input[type=search]{flex:1 1 0;padding-top:6px;padding-bottom:6px}
   .libbar #sort{flex:0 1 auto;max-width:38%;padding-top:5px;padding-bottom:5px}
+  .libbar #playerSel{max-width:62%;padding-top:5px;padding-bottom:5px}
   .libbar #libCount{font-size:12px;white-space:nowrap}
 }
 .seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
@@ -117,7 +125,7 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .ep button{flex:0 0 auto;padding:5px 12px}
 .adminbox{margin-top:18px;border-top:1px dashed var(--line);padding-top:6px}
 .editform{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:flex-end}.editform label{display:flex;flex-direction:column;gap:4px}
-.editform .grow{flex:1 1 260px}.editform .full{flex:1 1 100%}.editform textarea{width:100%;box-sizing:border-box;resize:vertical;line-height:1.45}.editform .full input{max-width:none}
+.editform .grow{flex:1 1 260px}.editform .grow input{max-width:none}.editform .full{flex:1 1 100%}.editform textarea{width:100%;box-sizing:border-box;resize:vertical;line-height:1.45}.editform .full input{max-width:none}
 .ep .epedit{padding:5px 9px;margin-right:6px}.backshow{cursor:pointer}
 .ep .epmove{display:flex;gap:4px;margin-right:6px;flex:0 0 auto}.ep .epmove button{padding:5px 8px;line-height:1}
 .ordbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:12px 0 4px;font-size:13px}.ordbar button{padding:5px 12px}
@@ -133,10 +141,15 @@ label .pwwrap input{margin-top:0;padding-right:42px}
 .pwrap{width:100%;max-width:1400px;display:flex;flex-direction:column}
 .pbar{display:flex;gap:10px;align-items:center;color:#fff;padding:10px 56px 10px 14px;position:relative;font-weight:600}
 .pbar .badge{color:#ddd;border-color:#555;font-weight:400}
-.pbar .close{top:4px}
+.pbar .close{top:4px}.pbar #pOther{margin-left:auto;padding:3px 10px;font-size:12.5px;font-weight:400}
+.tcchecks{gap:6px 18px;margin:6px 0 10px}.tcchecks .check{margin:0}
+#pwDone #pwMsg{margin:6px 0 10px}#pwUrl{margin:4px 0 10px;width:100%;max-width:none}#pwChoose .check{margin-top:12px}
 video{width:100%;max-height:calc(100vh - 90px);background:#000}
 .pmsg{color:#ddd;text-align:center;min-height:1.2em;margin:6px}
 .steps li{margin:4px 0}
+.elive{margin:3px 0;font-size:13.5px}
+.netst{margin-top:6px;font-size:13px;display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}.netst code{font-size:12.5px}.netst .small{padding:2px 9px;font-size:12px}.netst .nbtn{display:inline-flex;gap:6px}
+#ndSteps{list-style:none;padding:0;margin:10px 0 0}#ndForm label{max-width:520px}
 .sheet.small{max-width:640px}.pk{padding:18px 20px}.pk h2{margin:0 40px 10px 0}
 .pkpath{display:flex;gap:8px;align-items:center;margin-bottom:8px}.pkpath button{padding:4px 10px}
 .pklist{list-style:none;margin:0;padding:0;border:1px solid var(--line);border-radius:8px;max-height:46vh;overflow:auto}

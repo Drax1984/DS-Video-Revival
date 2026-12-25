@@ -2,6 +2,88 @@
 
 Installationspakete: [Releases](../../releases). Welches Paket für welche NAS: [README](README.md#welches-paket-für-welche-synology).
 
+## 0.7.3 – 25.12.2026
+
+- **FFmpeg 7 fehlt? Erklärung und Installation nach Zustimmung:** DS Video Revival lässt sich jetzt auch ohne
+  FFmpeg installieren – bisher brach das Paket-Zentrum ohne eingetragene SynoCommunity-Paketquelle kommentarlos ab.
+  Der Einrichtungsassistent erklärt, wofür FFmpeg 7 gebraucht wird. Fehlt es, zeigt die Weboberfläche (Mediathek,
+  Status, TV-Mediatheken) „FFmpeg 7 installieren …“: Nach Zustimmung lädt die NAS das Paket aus dem Katalog der
+  SynoCommunity (passend zu Plattform und DSM-Version) und installiert es über das Paket-Zentrum, mit der
+  DSM-Anmeldung des Administrators; danach wird FFmpeg ohne Neustart eingebunden. Klappt das nicht, steht der Weg
+  von Hand daneben. Auch von Hand installiertes FFmpeg wird nach spätestens einer Minute gefunden.
+- **Netzwerkordner:** Unter „Medienordner“ lassen sich Freigaben anderer Geräte (zweite NAS, PC, Mac …) per SMB/CIFS
+  oder NFS einbinden – mit Gerätesuche (Bonjour), Einhängen über DSM (`SYNO.FileStation.Mount`, wie File Station →
+  „Remote-Ordner einhängen“, automatisch nach Neustart), Leserecht und Eintrag als Medienordner in einem Schritt.
+  Zugangsdaten gehen nur an DSM; DS Video Revival speichert und protokolliert sie nicht. „Zugang ändern“ und
+  „Trennen“ je Netzwerkordner. Siehe [Installation](docs/installation.md#netzwerkordner-medien-anderer-geräte-ab-073).
+- **Schutz bei ausgeschaltetem Gerät:** Ist ein eingehängter Netzwerkordner nicht eingehängt oder antwortet das Gerät
+  nicht (SMB 445/139, NFS 2049), wird er nicht durchsucht und seine Titel bleiben erhalten – bisher hätte das
+  nächste Einlesen sie samt Wiedergabepositionen entfernt. Gilt auch für in File Station eingehängte Remote-Ordner
+  und allgemein für Unterordner mit Lesefehlern.
+- **Filter in der Mediathek (Weboberfläche):** „Filter“ neben der Sortierung – Art (Serie, Film/Einzelsendung,
+  Live-TV), Genre, Sprache (Deutsch, Originalton, OmU, mit Untertiteln), Zeitraum, Bewertung und Bildqualität. Es
+  erscheint nur, was in der Bibliothek vorkommt; die Auswahl bleibt je Reiter im Browser gespeichert.
+- **Regie und Drehbuch von Hand:** Unter „Angaben“ lassen sich jetzt auch Regisseur und Autor für Filme, Serien
+  und Folgen ändern – gilt wie die übrigen Angaben auch in den DS-video- und Jellyfin-Apps.
+- **Umwandlung je Zugang ein-/ausschalten:** Unter Einstellungen → „Wiedergabe und Umwandlung“ lässt sich die
+  Umwandlung (Transkodierung und Umverpacken mit FFmpeg) für Weboberfläche, DS-video-Apps und Jellyfin-Apps
+  getrennt abschalten; dann geht immer die Originaldatei an den Player. Ein Schieberegler legt fest, ab welcher
+  Dateigröße umgewandelt wird (kleinere Dateien: Original). Siehe [Installation](docs/installation.md#3b-ffmpeg-für-mkvaviac3dts).
+- **Weboberfläche: anderer Player.** ▶ fragt „Abspielen mit“ – hier im Browser oder mit einem anderen Player:
+  Android-App-Auswahl bzw. VLC, auf iPhone/iPad VLC oder Infuse, auf dem Mac IINA, sonst Playlist-Datei (.m3u)
+  für den Standard-Player; „Adresse kopieren“ überall. Die Wahl lässt sich je Browser merken („Player“ über der
+  Mediathek), „Anderer Player …“ im Wiedergabefenster wechselt. Scheitert die Direktwiedergabe im Browser, steht
+  der Knopf neben „Umwandeln“.
+- **DS video, Privatvideos „Nach Ordner“:** echte Ordnerstruktur – Unterordner zum Öffnen, darunter die Videos des
+  Ordners. Filme, Serien und TV-Aufnahmen bleiben unverändert (eine Liste ohne Durchklicken).
+- **Live-TV direkt an den Player:** DS video auf Android TV bekommt Sender einer Senderliste jetzt als Original-Strom
+  (wie die Senderliste direkt in VLC) – ohne Umweg über HLS, ohne Puffern, mit Originalton (z.B. AC-3 5.1). Sendet
+  der Receiver mehrere Programme in einem Strom (PCTV Broadway, `#EXTVLCOPT:program=…`), geht nur das gewählte
+  Programm weiter (Pakete gefiltert, nichts umgewandelt). Einstellung „Live-TV … direkt an den Player“ (Standard an);
+  aus = HLS für den eingebauten Player des Fernsehers wie bisher. „Anderer Player …“ in der Weboberfläche reicht
+  Sender ebenso direkt weiter.
+- **Live-TV mit VLC stockt:** VLC (auch als Player der DS-video-App) lädt bei Livestreams weder das neueste noch die
+  beiden ältesten Segmente der Liste und will mindestens 6 s Vorrat. Mit dem schnellen Start nach 2 Segmenten blieb
+  VLC dauerhaft ohne Vorrat und stockte immer wieder. Für VLC geht die Liste jetzt erst mit 6 Segmenten raus
+  (Start ein paar Sekunden später, danach flüssig); andere Player starten wie bisher.
+- **Live-TV ruckelt auf schwächeren NAS:** Livestreams nutzen zum Umwandeln jetzt VAAPI (Intel-Grafik), falls
+  vorhanden, sonst wie bisher die CPU. Schafft die NAS das Umwandeln nicht in Echtzeit (gemessen an der
+  erzeugten Spielzeit), steht das im Protokoll und ab dem nächsten Sender wird sparsam umgewandelt (bis 720p,
+  25 Bilder/s). Neue Einstellung „Live-TV umwandeln“: automatisch, volle Qualität oder sparsam. Kommt der
+  Strom selbst zu langsam an (Bild unverändert), meldet das Protokoll Netzwerk/Receiver als Ursache; die
+  Bildangaben der Quelle stehen bei jedem Start im Protokoll.
+- **Livestreams entlasten die NAS:** Bildangaben, die FFmpeg beim Livestream meldet, werden gemerkt – Sender mit
+  Bild in Vollbildern (H.264, z.B. 720p der öffentlich-rechtlichen HD-Sender) laufen ab dem zweiten Start ohne
+  Neukodieren. Schafft die NAS das Umwandeln nicht in Echtzeit, steht das im Protokoll.
+- **Weboberfläche zeigt das laufende Programm:** Sender einer Senderliste und Livestreams zeigen „Jetzt 20:15–21:45 …“
+  und „Danach …“ in der Senderliste und in der Ansicht des Senders.
+- **Senderlisten von PCTV Broadway und anderen Receivern:** `#EXTVLCOPT:program=…` wählt Bild und Ton des
+  Programms (FFmpeg nahm sonst Bild und Ton aus dem ganzen Transportstrom); Frequenz hinter dem Sendernamen
+  („@ 11493 MHz“) entfällt – damit finden auch Programmdaten von ARD/ZDF und Logos den Sender. Programmdaten der
+  übrigen Sender vom Broadway selbst (Versuch, Schnittstelle wie im Kodi-Addon pvr.pctv).
+- **PCTV Broadway, Programmdaten:** Die Sendernummer kommt aus der Senderliste des Geräts
+  (`/TVC/user/data/tv/channels`) – passt die Nummer aus der Adresse nicht, wird der Sender über den Namen gefunden.
+- **Programm (EPG):** Broadway-Sender werden zuerst über den Namen zugeordnet (die Nummer aus der Adresse nur, wenn
+  der Sender dort so heißt) – kein Programm eines fremden Senders mehr. Fehlt dem System die Zeitzone (Go rechnete
+  dann in UTC), gilt die eingestellte Zeitzone: „Jetzt 20:15–21:45“ und das Protokoll zeigen Ortszeit.
+- **Livestreams der TV-Mediathek mit Senderlogo:** Als Cover und Banner zeigen Livestreams aus den öffentlichen
+  Mediatheken das Logo des Senders statt des Bildes der laufenden Sendung – wie die Sender einer Senderliste.
+  Öffentlich-rechtliche Sender werden über ihre Programmzuordnung gefunden („ARD ONE Livestream“ → ONE, „ARD
+  Tagesschau Livestream“ → tagesschau24), sonst nach dem Namen („HR Livestream“ → HR) bzw. dem Sender laut
+  Mediathek (tv-logos, iptv-org). Ohne Logo bleibt der Livestream ohne Bild statt mit dem Bild der Sendungsseite.
+  Serien aus Livestreams („ARD Live“, „MDR Live“) zeigen ein Logo – das zu ihrem Namen – statt eines Mosaiks. Die
+  Beschreibung („Jetzt 20:15–21:45 …“) bleibt; Bilder der laufenden Sendungen werden nicht mehr geladen.
+- **Behoben:** Der Tagesschau-Livestream zeigte das Programm des Ersten statt das von tagesschau24. Livestreams
+  wurden mit jedem neuen Tag zu einer neuen Folge (Datum im Schlüssel) und waren bis zum nächsten Logo-Durchlauf
+  ohne Bild.
+- **Übernahme aus Video Station:** Das Export-Script legt die Datei jetzt im Datenordner des Pakets ab und übergibt
+  sie dem Paket – vorher „Exportdatei nicht lesbar … permission denied“, weil im Medienordner die Windows-
+  Berechtigungen (ACL) von DSM gelten. Nach dem Übernehmen wird sie gelöscht, „Abbrechen und Exportdatei löschen“
+  beendet ohne Änderung. „Prüfen“ sagt, warum nichts passt (Bibliothek leer, Medienordner nicht lesbar – mit
+  Abhilfe); zugeordnet wird zusätzlich nur über den Dateinamen, wenn er eindeutig ist (z.B. nach umbenannten Ordnern).
+- **Behoben:** „Ordner hinzufügen …“ trug den gewählten Ordner seit 0.6.6 nicht ein (Skriptfehler nach dem
+  Setzen des Leserechts).
+
 ## 0.7.2 – 08.12.2026
 
 - **TV-Mediathek: Staffel und Folge wie beim Sender.** Beim ZDF fragt DS Video Revival die offizielle Staffel und

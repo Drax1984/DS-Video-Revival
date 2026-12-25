@@ -59,8 +59,11 @@
         <option value="my_rating">Eigene Bewertung</option>
         <option value="rating">IMDb-Bewertung</option>
       </select>
+      <button type="button" id="filterBtn" class="secondary" aria-expanded="false" aria-controls="filterBar">Filter</button>
+      <select id="playerSel" aria-label="Player" title="Womit ▶ abspielt (in diesem Browser)"></select>
       <span id="libCount" class="muted"></span>
       <span id="libMsg" class="muted"></span>
+      <div id="filterBar" class="filterbar" hidden></div>
     </div>
     <div id="libHint" class="hint" hidden></div>
     <div id="grid" class="grid-posters"></div>
@@ -90,7 +93,7 @@
     <h2>Medienordner</h2>
     <p class="muted">Beim Hinzufügen erhält der Paketbenutzer <code>dsvideorevival</code> automatisch Leserecht auf den freigegebenen Ordner (nur Lesen).</p>
     <div class="tblwrap"><table class="tbl"><thead><tr><th>Pfad</th><th>Bibliothek</th><th>Lesbar</th><th></th></tr></thead><tbody id="folderRows"></tbody></table></div>
-    <div class="row wrap"><button type="button" id="addFolder">Ordner hinzufügen …</button><span id="folderMsg" class="muted"></span></div>
+    <div class="row wrap"><button type="button" id="addFolder">Ordner hinzufügen …</button><button type="button" class="secondary" id="addNet" hidden>Netzwerkordner hinzufügen …</button><span id="folderMsg" class="muted"></span></div>
     <h3>Eigene Bibliotheken</h3>
     <p class="muted">Zusätzlich zu Filme, Serien, Heimvideos und TV-Aufnahmen, z.B. „Dokus“ oder „Kinderfilme“. Sie erscheinen in der Mediathek und in den DS-video-Apps als eigener Bereich. Ordner ordnest du oben über die Spalte „Bibliothek“ zu.</p>
     <div id="libRows"></div>
@@ -222,6 +225,20 @@
       <label>FFmpeg-Pfad (leer = automatisch, z.B. SynoCommunity-Paket „ffmpeg7“) <input name="ffmpeg" spellcheck="false" placeholder="/var/packages/ffmpeg7/target/bin/ffmpeg"></label>
       <label>Gleichzeitige Umwandlungen <input name="max_transcodes" type="number" min="1" max="8" class="num"></label>
       <label>Hardware-Beschleunigung <select name="hw_accel"><option value="auto">automatisch (VAAPI, falls verfügbar)</option><option value="off">aus</option></select></label>
+      <p class="muted">Umwandeln heißt: FFmpeg wandelt Bild bzw. Ton um oder verpackt die Datei neu, wenn ein Player das Format nicht abspielt. Ist die Umwandlung aus, bekommt der Player immer die Originaldatei – spielt er sie nicht, hilft ein anderer Player (z.B. VLC). Sendungen der TV-Mediatheken und Senderlisten sind davon nicht betroffen.</p>
+      <div class="row wrap tcchecks" role="group" aria-labelledby="tcLbl"><span id="tcLbl">Umwandlung erlauben für:</span>
+        <label class="check"><input type="checkbox" name="transcode_web"> Weboberfläche</label>
+        <label class="check"><input type="checkbox" name="transcode_dsvideo"> DS-video-Apps</label>
+        <label class="check"><input type="checkbox" name="transcode_jellyfin"> Jellyfin-Apps</label>
+      </div>
+      <label>Umwandeln erst ab Dateigröße: <b id="tcMinLbl"></b>
+        <input type="range" id="tcMin" min="0" max="16" step="1" value="0" aria-describedby="tcMinHint">
+        <input type="number" name="transcode_min_mb" hidden>
+      </label>
+      <p class="muted" id="tcMinHint">Kleinere Dateien bekommt der Player immer im Original. In der Weboberfläche lässt sich eine kleinere Datei bei Bedarf trotzdem über „Umwandeln“ umwandeln.</p>
+      <label class="check"><input type="checkbox" name="live_tv_direct"> Live-TV der Senderlisten in DS video auf Android TV direkt an den Player (Original-Strom, z.B. für VLC – ohne Puffern, mit Originalton)</label>
+      <p class="muted">Aus: als HLS für den eingebauten Player des Fernsehers (der den Original-Strom mancher Receiver nicht abspielt).</p>
+      <label>Live-TV umwandeln <select name="live_quality"><option value="auto">automatisch (wird es zu langsam: ab dem nächsten Sender sparsam)</option><option value="full">volle Qualität (bis 1080p)</option><option value="light">sparsam (bis 720p, 25 Bilder/s – für schwächere NAS)</option></select></label>
       <label class="check"><input type="checkbox" name="send_poster_mtime"> Poster-Zeitstempel an DS video senden (Hypothese – bei Absturz testweise aus)</label>
 
       <h3>Jellyfin-Schnittstelle</h3>
@@ -251,7 +268,7 @@
     </ol>
     <pre id="vsiScript" class="script"></pre>
     <div class="row wrap"><button type="button" id="vsiCopy" class="secondary small">Script kopieren</button></div>
-    <ol class="steps" start="2"><li>Exportdatei prüfen – sie muss in einem Medienordner liegen:</li></ol>
+    <ol class="steps" start="2"><li>Exportdatei prüfen – das Script legt sie im Datenordner von DS Video Revival ab (nach dem Übernehmen wird sie dort gelöscht):</li></ol>
     <div class="row wrap"><input id="vsiPath" class="wide" spellcheck="false" aria-label="Exportdatei"><button type="button" id="vsiCheck">Prüfen</button></div>
     <div id="vsiReport"></div>  </section>
 
@@ -288,6 +305,8 @@
             <label class="dplace" hidden>Folge <input name="episode" id="dEpisodeIn" type="number" min="1" max="9999" class="num" title="Ist der Platz belegt, rücken die folgenden Folgen eine Nummer weiter."></label>
             <label class="full">Beschreibung <textarea name="summary" id="dSummaryIn" rows="5" maxlength="10000" placeholder="leer = automatisch"></textarea></label>
             <label class="full">Darsteller <input name="actors" id="dActorsIn" maxlength="4000" placeholder="Namen, mit Komma getrennt (leer = automatisch)"></label>
+            <label class="grow">Regie <input name="directors" id="dDirectorsIn" maxlength="1000" placeholder="Namen, mit Komma getrennt (leer = automatisch)"></label>
+            <label class="grow">Drehbuch (Autor) <input name="writers" id="dWritersIn" maxlength="1000" placeholder="Namen, mit Komma getrennt (leer = automatisch)"></label>
             <div class="row wrap full"><button type="submit">Speichern</button><button type="button" id="dTitleReset" class="secondary">Automatisch</button></div>
           </form>
           <p id="dTitleMsg" class="muted"></p>
@@ -336,12 +355,88 @@
   </div>
 </div>
 
+<div id="netdlg" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="ndTitle">
+  <div class="sheet small">
+    <button class="close" id="ndClose" aria-label="Schließen">✕</button>
+    <div class="pk">
+      <h2 id="ndTitle">Netzwerkordner hinzufügen</h2>
+      <p class="muted" data-nd="new">Bindet eine Freigabe eines anderen Geräts (z.B. zweite NAS, PC, Mac) per SMB oder NFS ein. DSM hängt sie in einen Ordner dieser NAS ein – auch nach jedem Neustart wieder. Ist das Gerät aus, bleiben die Titel in der Bibliothek erhalten.</p>
+      <p class="muted" data-nd="edit" id="ndEditInfo"></p>
+      <div class="row wrap" data-nd="new"><button type="button" class="secondary" id="ndScan">Geräte im Netzwerk suchen</button><span id="ndScanMsg" class="muted"></span></div>
+      <ul id="ndDevs" class="pklist" hidden></ul>
+      <form id="ndForm" autocomplete="off">
+        <label data-nd="new">Protokoll <select id="ndProto"><option value="cifs">SMB/CIFS</option><option value="nfs">NFS</option></select></label>
+        <label data-nd="new">Gerät (Name oder IP-Adresse) <input id="ndHost" maxlength="253" placeholder="192.168.178.30" spellcheck="false"></label>
+        <label data-nd="new"><span id="ndShareLbl">Freigabe</span> <input id="ndShare" maxlength="255" placeholder="Filme" spellcheck="false"></label>
+        <label data-nd="cifs">Benutzer <input id="ndUser" maxlength="256" autocomplete="off" spellcheck="false"></label>
+        <label data-nd="cifs">Passwort <input id="ndPass" type="password" maxlength="256" autocomplete="new-password"></label>
+        <p class="muted" data-nd="cifs">Benutzer und Passwort des anderen Geräts gehen nur an DSM, das sie für das automatische Einhängen speichert. DS Video Revival speichert und protokolliert sie nicht.</p>
+        <p class="muted" data-nd="nfs">NFS: Auf dem anderen Gerät muss die Freigabe für die IP-Adresse dieser NAS erlaubt sein.</p>
+        <label data-nd="new">Einhängen in (freigegebener Ordner) <select id="ndTarget"></select></label>
+        <label data-nd="new">Neuer Ordnername <input id="ndName" maxlength="128" placeholder="z.B. NAS2-Filme"></label>
+        <label data-nd="new">Bibliothek <select id="ndLib"></select></label>
+        <div class="row wrap"><button type="submit" id="ndGo">Verbinden und hinzufügen</button></div>
+      </form>
+      <ul id="ndSteps" class="steps"></ul>
+      <p id="ndMsg" class="err"></p>
+    </div>
+  </div>
+</div>
+
 <!-- Player -->
 <div id="player" class="overlay dark" hidden role="dialog" aria-modal="true" aria-label="Wiedergabe">
   <div class="pwrap">
-    <div class="pbar"><span id="pTitle"></span><span id="pMode" class="badge"></span><button class="close" id="pClose" aria-label="Schließen">✕</button></div>
+    <div class="pbar"><span id="pTitle"></span><span id="pMode" class="badge"></span><button type="button" class="secondary small" id="pOther">Anderer Player …</button><button class="close" id="pClose" aria-label="Schließen">✕</button></div>
     <video id="video" controls playsinline preload="auto"></video>
     <p id="pMsg" class="pmsg"></p>
+  </div>
+</div>
+
+<div id="ffDlg" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="ffTitle">
+  <div class="sheet small">
+    <button class="close" id="ffClose" aria-label="Schließen">✕</button>
+    <div class="pk">
+      <h2 id="ffTitle">FFmpeg 7 installieren</h2>
+      <p>FFmpeg wandelt Videos um, die ein Player nicht direkt abspielt (z.B. MKV, AVI, AC3- oder DTS-Ton, HEVC im Browser), und wird für Live-TV, die Sendungen der TV-Mediatheken, Senderlogos und Vorschaubilder gebraucht. Ohne FFmpeg gibt es nur die Direktwiedergabe.</p>
+      <div id="ffAsk">
+        <p>DS Video Revival kann das Paket „FFmpeg 7“ von SynoCommunity jetzt über das Paket-Zentrum dieser NAS installieren. Die NAS lädt es dazu von packages.synocommunity.com (etwa 30 MB, meist 1–3 Minuten). Eine Paketquelle wird dabei nicht angelegt.</p>
+        <div class="row wrap"><button type="button" id="ffGo">Ja, FFmpeg 7 jetzt installieren</button><button type="button" id="ffNo" class="secondary">Abbrechen</button></div>
+      </div>
+      <div id="ffRun" hidden>
+        <p id="ffStep" role="status"></p>
+        <progress id="ffProg" max="1" value="0"></progress>
+      </div>
+      <p id="ffMsg" role="status" hidden></p>
+      <details id="ffManual">
+        <summary>Von Hand installieren</summary>
+        <ol class="steps">
+          <li>DSM → Paket-Zentrum → Einstellungen → Paketquellen → Hinzufügen: Name „SynoCommunity“, Ort „https://packages.synocommunity.com/“ → OK.</li>
+          <li>Im Paket-Zentrum unter „Community“ das Paket „FFmpeg 7“ installieren.</li>
+          <li>DS Video Revival findet FFmpeg danach von selbst (innerhalb einer Minute). Mit der Paketquelle bekommt FFmpeg 7 auch seine Updates.</li>
+        </ol>
+      </details>
+    </div>
+  </div>
+</div>
+
+<div id="playWith" class="overlay" hidden role="dialog" aria-modal="true" aria-labelledby="pwTitle">
+  <div class="sheet small">
+    <button class="close" id="pwClose" aria-label="Schließen">✕</button>
+    <div class="pk">
+      <h2 id="pwTitle">Abspielen mit</h2>
+      <p class="muted" id="pwWhat"></p>
+      <div id="pwChoose">
+        <ul id="pwList" class="pklist"></ul>
+        <label class="check"><input type="checkbox" id="pwRemember"> Auswahl merken (in diesem Browser, änderbar unter „Player“ in der Mediathek)</label>
+        <p class="muted">Andere Player bekommen die Originaldatei. Die Wiedergabeposition speichern sie nicht in DS Video Revival.</p>
+      </div>
+      <div id="pwDone" hidden>
+        <p id="pwMsg" role="status"></p>
+        <p id="pwLinkP"><a id="pwLink" href="#">Öffnet sich nichts? Hier tippen.</a></p>
+        <input id="pwUrl" class="wide" readonly hidden aria-label="Adresse">
+        <div class="row wrap"><button type="button" class="secondary" id="pwOther">Anderen Player wählen …</button></div>
+      </div>
+    </div>
   </div>
 </div>
 

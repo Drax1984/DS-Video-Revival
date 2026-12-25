@@ -71,6 +71,14 @@ func TestLiveTS(t *testing.T) {
 		strings.Contains(pl, "EXT-X-START") || strings.Contains(pl, "PLAYLIST-TYPE") || !strings.Contains(pl, "x/seg00000.ts") {
 		t.Fatalf("Liste (%d):\n%s", rec.Code, pl)
 	}
+	// VLC: erst mit liveStartSegsVLC Segmenten (VLC lässt Rand und Anfang aus)
+	vreq := httptest.NewRequest("GET", "/index.m3u8", nil)
+	vreq.Header.Set("User-Agent", "VLC/3.0.24 LibVLC/3.0.24")
+	rec = httptest.NewRecorder()
+	m.ServeFile(rec, vreq, j, "index.m3u8", "x/")
+	if n := liveSegments(rec.Body.Bytes()); rec.Code != 200 || n < liveStartSegsVLC {
+		t.Fatalf("VLC: %d Segmente nach %.1f s (%d)", n, time.Since(start).Seconds(), rec.Code)
+	}
 	seg := filepath.Join(j.Dir, "seg00000.ts")
 	info, err := exec.Command(findTestFFprobe(t, ff), "-v", "error", "-show_entries", "stream=codec_name,start_time,field_order", "-of", "json", seg).Output()
 	if err != nil {

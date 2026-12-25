@@ -127,8 +127,25 @@ func TestAnalyzeApply(t *testing.T) {
 	// Andere NAS ohne Pfadersetzung: Zuordnung über Ordner/Dateiname
 	lib2 := newLib(t, filepath.Join(t.TempDir(), "volume2", "medien"))
 	rep, _, err = Analyze(d, lib2, Options{})
-	if err != nil || rep.Matched != 3 || rep.BySuffix != 3 {
+	if err != nil || rep.Matched != 3 || rep.BySuffix != 3 || rep.LibFiles != 2 {
 		t.Fatalf("über Dateinamen: %+v %v", rep, err)
+	}
+
+	// Ordner umbenannt („Filme“ → „Filme neu“): nur über den Dateinamen
+	root3 := filepath.Join(t.TempDir(), "volume1", "video")
+	_ = os.MkdirAll(filepath.Join(root3, "Filme neu"), 0o755)
+	_ = os.WriteFile(filepath.Join(root3, "Filme neu", "Film B (2001).mkv"), []byte("x"), 0o644)
+	lib3, _ := library.Open(filepath.Join(t.TempDir(), "library.json"))
+	_, _ = lib3.Scan([]config.Folder{{Path: root3, Type: "movie"}})
+	rep, _, _ = Analyze(d, lib3, Options{})
+	if rep.Matched != 1 || rep.ByName != 1 || rep.LibFiles != 1 {
+		t.Fatalf("nur Dateiname: %+v", rep)
+	}
+	// leere Bibliothek (nichts eingelesen, keine Leserechte): erkennbar; Beispiele ohne Doppelte
+	lib4, _ := library.Open(filepath.Join(t.TempDir(), "library.json"))
+	rep, _, _ = Analyze(d, lib4, Options{})
+	if rep.Matched != 0 || rep.LibFiles != 0 || len(rep.Unmatched) != 3 {
+		t.Fatalf("leere Bibliothek: %+v", rep)
 	}
 
 	// Millisekunden erkennen
@@ -148,8 +165,9 @@ func TestAnalyzeApply(t *testing.T) {
 }
 
 func TestExportScript(t *testing.T) {
-	s := ExportScript("/volume1/video/videostation-export.sql")
-	for _, want := range []string{"/etc/passwd", "pg_dump -d video_metadata --data-only -t video_file -t mapper -t watch_status", `2> "$OUT.log"`} {
+	s := ExportScript("/var/packages/dsvideorevival/var/videostation-export.sql", 1027)
+	for _, want := range []string{"/etc/passwd", "pg_dump -d video_metadata --data-only -t video_file -t mapper -t watch_status", `2> "$OUT.log"`,
+		`chown 1027 "$OUT" "$OUT.log"; chmod 600`} {
 		if !strings.Contains(s, want) {
 			t.Errorf("Skript ohne %q:\n%s", want, s)
 		}

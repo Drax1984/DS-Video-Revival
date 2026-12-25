@@ -43,10 +43,38 @@ wird eines aus der Bilderliste des Titels genommen.
 
 ## 3b. FFmpeg für MKV/AVI/AC3/DTS
 
-Paket-Zentrum → Einstellungen → Paketquellen → `https://packages.synocommunity.com` hinzufügen →
-Paket **ffmpeg7** installieren. DS Video Revival findet es automatisch. Es ist als Abhängigkeit eingetragen:
-Fehlt es, bietet das Paket-Zentrum es bei der Installation von DS Video Revival mit an (dafür muss die
-Paketquelle eingetragen sein).
+DS Video Revival braucht das Paket **FFmpeg 7** (`ffmpeg7`) der SynoCommunity für Umwandlung, Live-TV, die
+Sendungen der TV-Mediatheken, Senderlogos und Vorschaubilder. Ab 0.7.3 lässt es sich auch ohne FFmpeg installieren
+(vorher brach das Paket-Zentrum ohne eingetragene SynoCommunity-Paketquelle kommentarlos ab); der Einrichtungs-
+assistent erklärt die Abhängigkeit.
+
+- **Automatisch (ab 0.7.3):** Fehlt FFmpeg, zeigt die Weboberfläche „FFmpeg fehlt“ mit dem Knopf
+  „FFmpeg 7 installieren …“ (Mediathek, Status, TV-Mediatheken). Nach Zustimmung fragt DS Video Revival den Katalog
+  der SynoCommunity für Plattform und DSM-Version der NAS ab; DSM lädt das Paket selbst und installiert es über
+  das Paket-Zentrum, mit der DSM-Anmeldung des Administrators (Anmeldemodus „DSM“). Eine Paketquelle wird nicht
+  angelegt – für Updates von FFmpeg 7 die Paketquelle wie unten eintragen.
+- **Von Hand:** Paket-Zentrum → Einstellungen → Paketquellen → Hinzufügen: Name „SynoCommunity“, Ort
+  `https://packages.synocommunity.com/` → unter „Community“ das Paket **FFmpeg 7** installieren.
+
+DS Video Revival findet FFmpeg danach von selbst, ohne Neustart (spätestens nach einer Minute).
+
+**Umwandlung ein-/ausschalten (ab 0.7.3):** Einstellungen → „Wiedergabe und Umwandlung“.
+- „Umwandlung erlauben für“ Weboberfläche, DS-video-Apps und Jellyfin-Apps getrennt. Aus: Der Player bekommt
+  immer die Originaldatei – FFmpeg wandelt weder um noch verpackt es neu (spart Rechenzeit, Bild und Ton bleiben
+  unverändert, z.B. 5.1-Ton). Spielt der Player das Format nicht, hilft ein anderer Player wie VLC.
+- „Umwandeln erst ab Dateigröße“ (Schieberegler, 256 MB bis 50 GB): Kleinere Dateien gehen immer im Original
+  an den Player. In der Weboberfläche lässt sich eine kleinere Datei über „Umwandeln“ trotzdem umwandeln.
+- DS video: Fordert die App „hls“ an (z.B. HEVC, über 1080p, Qualitätsstufe unterwegs), antwortet das Paket bei
+  ausgeschalteter Umwandlung mit „raw“ und liefert die Originaldatei. Jellyfin-Apps bekommen dann nur
+  Direktwiedergabe angeboten.
+- Sendungen der TV-Mediatheken und Senderlisten sind nicht betroffen.
+
+**Anderer Player in der Weboberfläche (ab 0.7.3):** ▶ fragt „Abspielen mit“: hier im Browser, Android: „Andere
+App wählen …“ oder VLC, iPhone/iPad: VLC oder Infuse, Mac: IINA, Windows/Linux/Mac: Playlist-Datei (.m3u) für
+den Standard-Player, überall: Adresse kopieren (z.B. für VLC → „Netzwerkstream öffnen“). Andere Player bekommen
+die Originaldatei über eine Adresse ohne Anmeldung, die 12 Stunden gilt; die Wiedergabeposition speichern sie
+nicht. „Auswahl merken“ bzw. „Player“ über der Mediathek legt den Player für diesen Browser fest, „Anderer
+Player …“ im Wiedergabefenster wechselt.
 
 ## 3c. Verbindung ohne Port (wie früher Video Station)
 
@@ -170,10 +198,19 @@ alle Inhalte (Freigaben und Altersgrenzen gelten für sie nicht).
 
 ## Titel umbenennen und löschen (ab 0.5.15, nur Administratoren)
 
-- **Angaben:** Mediathek → Titel öffnen → „Angaben“: Titel, Jahr, Beschreibung und Darsteller lassen sich für Filme, Serien und Folgen ändern (Folgen über ✎ in der Folgenliste der Serie; auch in der TV-Mediathek). Die Felder zeigen die aktuellen Werte; was unverändert bleibt, bleibt automatisch. Die Angaben gelten in der Weboberfläche, den DS-video- und den Jellyfin-Apps und bleiben bei neuen Scans, neuen Metadaten und jedem Abgleich der TV-Mediathek erhalten. „Automatisch“ stellt alle Angaben aus Dateiname bzw. Metadaten wieder her.
+- **Angaben:** Mediathek → Titel öffnen → „Angaben“: Titel, Jahr, Beschreibung, Darsteller, Regie und Drehbuch (ab 0.7.3) lassen sich für Filme, Serien und Folgen ändern (Folgen über ✎ in der Folgenliste der Serie; auch in der TV-Mediathek). Die Felder zeigen die aktuellen Werte; was unverändert bleibt, bleibt automatisch. Die Angaben gelten in der Weboberfläche, den DS-video- und den Jellyfin-Apps und bleiben bei neuen Scans, neuen Metadaten und jedem Abgleich der TV-Mediathek erhalten. „Automatisch“ stellt alle Angaben aus Dateiname bzw. Metadaten wieder her.
 - **Löschen:** Mediathek → Film/Heimvideo öffnen → „Titel löschen“. Ist für den freigegebenen Ordner der Papierkorb aktiv, werden die Videodateien dorthin verschoben, sonst endgültig gelöscht (die Oberfläche fragt vorher nach). Begleitdateien (Untertitel, Poster, .nfo) und der Ordner bleiben liegen.
 - Zum Löschen braucht der Paketbenutzer `dsvideorevival` **Lesen/Schreiben** auf dem freigegebenen Ordner. Fehlt es, bietet die Oberfläche an, es zu setzen (andere Rechte bleiben unverändert), oder von Hand: Systemsteuerung → Freigegebener Ordner → Bearbeiten → Berechtigungen → „Systeminterner Benutzer“.
 - Ordner und Dateien mit `#` oder `!` am Anfang werden eingelesen; ausgelassen werden nur Synology-Systemordner (`#recycle`, `#snapshot`, `@…`) und versteckte Ordner.
+
+## Filter in der Mediathek (ab 0.7.3)
+
+„Filter“ neben der Sortierung öffnet eine zweite Zeile mit Auswahlfeldern. Angeboten wird nur, was in der gerade gezeigten Bibliothek vorkommt und sie auch eingrenzt; die Zahl in Klammern nennt die Treffer. Die Auswahl gilt je Reiter und bleibt in diesem Browser gespeichert; „Zurücksetzen“ hebt sie auf.
+
+- **Art** (Serien-Reiter, v.a. TV-Mediathek): Serien, Filme und Einzelsendungen (Abo mit einer einzigen Sendung ohne Serien-Metadaten), Live-TV (Livestreams und Senderlisten).
+- **Genre** aus den Metadaten.
+- **Sprache:** Deutsch, Originalton (nicht deutsch), Original mit Untertiteln (OmU), mit Untertiteln. Grundlage: Sprache der ersten Tonspur (FFmpeg-Analyse), „OmU“/„OV“/„Originalfassung“ im Titel oder Dateinamen, ARTE.FR; Untertitel eingebettet, als Datei daneben (.srt, .ass, .vtt …) oder aus der Mediathek. Ohne Sprachangabe gilt ein Titel als deutsch; eine Serie gilt als Originalfassung, wenn mehr als die Hälfte der Folgen eine ist und keine deutsche Tonspur hat.
+- **Zeitraum** (Jahrzehnt), **Bewertung** (ab 6, 7 oder 8 – eigene, sonst IMDb bzw. TMDb) und **Bildqualität** (4K, Full HD, HD, SD; bei Serien die beste Folge).
 
 ## Bibliotheken und TV-Aufnahmen (ab 0.5.16)
 
@@ -181,6 +218,30 @@ alle Inhalte (Freigaben und Altersgrenzen gelten für sie nicht).
 - **Eigene Bibliotheken** (z.B. „Dokus“, „Kinderfilme“): Medienordner → „Eigene Bibliotheken“ → Name und Typ eingeben → „Bibliothek anlegen“, danach Ordner zuordnen. Sie erscheinen als eigener Reiter in der Mediathek und als eigener Bereich in den DS-video-Apps. Beim Löschen einer Bibliothek kommen ihre Ordner in die Standardbibliothek des Typs zurück; Dateien bleiben unberührt.
 - **TV-Aufnahmen:** Ordner mit dem Typ „TV-Aufnahmen“. Bei Enigma2-Aufnahmen (VU+, Gigablue …, Dateiname `JJJJMMTT HHMM - Sender - Titel.ts`) werden Sender, Sendung und Aufnahmezeit erkannt; in den Apps gibt es dann auch die Ansichten nach Sender und nach Sendung.
 - Wird ein Medienordner entfernt oder einer anderen Bibliothek zugeordnet, verschwinden bzw. wandern seine Titel beim anschließenden Einlesen (gespeicherte Wiedergabepositionen dieser Dateien gehen dabei verloren).
+
+## Netzwerkordner: Medien anderer Geräte (ab 0.7.3)
+
+Freigaben eines anderen Geräts (zweite NAS, PC, Mac …) per **SMB/CIFS** oder **NFS** als Medienordner einbinden.
+DSM hängt die Freigabe ein, wie in File Station mit „Remote-Ordner einhängen“; DS Video Revival nutzt dafür die
+DSM-Sitzung des angemeldeten Administrators. FTP, WebDAV und AFP gehen nicht – DSM hängt nur SMB/CIFS und NFS ein.
+
+- **Medienordner → „Netzwerkordner hinzufügen …“** (nur Administratoren, Anmeldemodus „DSM“). „Geräte im Netzwerk
+  suchen“ findet Geräte, die ihre Freigaben per Bonjour melden; sonst Name oder IP-Adresse eintragen.
+- **Angaben:** Protokoll, Gerät, Freigabe (SMB: Name wie `Filme` oder `Filme/Serien`; NFS: Pfad wie
+  `/volume1/Filme`), Benutzer und Passwort (nur SMB), freigegebener Ordner dieser NAS und ein neuer Ordnername
+  darin (Einhängepunkt, muss leer sein), Bibliothek.
+- **Ablauf:** Ordner anlegen → einhängen (DSM hängt ihn nach jedem Neustart wieder ein) → Leserecht für den
+  Paketbenutzer, falls nötig → als Medienordner eintragen und einlesen. Liegt der Ordner schon in einem
+  Medienordner, wird er mit diesem eingelesen.
+- **Zugangsdaten** gehen nur an DSM, das sie für das automatische Einhängen speichert. DS Video Revival speichert
+  und protokolliert sie nicht. Geändertes Passwort auf dem anderen Gerät: „Zugang ändern“.
+- **NFS:** Auf dem anderen Gerät muss die Freigabe für die IP-Adresse dieser NAS erlaubt sein.
+- **Gerät aus oder nicht erreichbar:** Die Titel bleiben in der Bibliothek (samt Wiedergabepositionen), der Ordner
+  wird nicht durchsucht, unter „Medienordner“ steht „nicht erreichbar“, beim Einlesen ein Hinweis. Das gilt auch
+  für Remote-Ordner, die in File Station in einen Medienordner eingehängt wurden.
+- **„Trennen“:** DSM hängt die Freigabe aus, der Ordner kommt aus den Medienordnern, seine Titel verschwinden aus der
+  Bibliothek. Der leere Ordner bleibt auf der NAS (in File Station löschbar); die Dateien auf dem anderen Gerät
+  bleiben unberührt.
 
 ## Gruppen und Administratoren von DS Video Revival (ab 0.5.19)
 
@@ -214,6 +275,7 @@ alle Inhalte (Freigaben und Altersgrenzen gelten für sie nicht).
 
 - Oben stehen die Medienordner der Bibliothek. Ein Ordner zeigt beim Antippen alle Medien darin samt Unterordnern als eine Liste – ohne Durchklicken, mit Titel und Plakat wie unter „Alle“ (Folgen als „Serie – S01E02“).
 - Ab 0.5.26 zeigen die Ordnerkacheln statt des Ordnersymbols bis zu 4 Plakate aus dem Ordner (zufällig gewählt, bei jedem Öffnen bzw. Aktualisieren andere; Serien je einmal). Ordner ohne Plakate behalten das Symbol.
+- Ab 0.7.3 zeigen **Privatvideos** die echte Ordnerstruktur: Ein geöffneter Ordner listet seine Unterordner (sofern Videos darin liegen, mit Anzahl und Plakat-Vorschau) zum Weiteröffnen und darunter die Videos, die direkt in ihm liegen. Filme, Serien und TV-Aufnahmen bleiben bei der Liste ohne Durchklicken.
 
 ## „Zuletzt gesehen“ in den Apps (ab 0.5.38)
 
@@ -279,11 +341,14 @@ Statt einzelner Sendungen lässt sich auch eine eigene Liste mit Livestreams (IP
 2. Die Sender erscheinen mit ihrem Namen als Einträge einer Serie mit diesem Namen in der „TV-Mediathek“, in der Reihenfolge der Liste. Staffel und Folge zeigen die Apps dafür nicht (DS video: Staffel/Folge 0, deshalb unter „Sonderfolgen“ bzw. bei Android TV „Specials“ – eine Überschrift zeigt DS video immer; die Jellyfin-Weboberfläche lässt die Staffelauswahl weg).
 3. Je Liste einstellbar: Name der Serie, „Name enthält“ (nur passende Sender, z.B. „HD“) und die Receiver-Weboberfläche (OpenWebif, für Programm und Picons): Rechner (leer = aus den Stream-Adressen der Liste), Port (leer = 80), Benutzer und Passwort (nur, wenn OpenWebif eine Anmeldung verlangt; das Passwort zeigt die Weboberfläche nur verdeckt). Eine eingefügte Adresse wie `http://root:passwort@192.168.178.20:8080` wird auf die Felder verteilt. „Verbindung testen“ prüft die Angaben (auch ungespeichert) und zeigt die laufende Sendung des ersten Receiver-Senders oder den Grund für den Fehler. „Liste ersetzen“ lädt eine neue Fassung: Die Reihenfolge der neuen Liste gilt, fehlende Sender verschwinden. „Entfernen“ und „Speichern“ löscht die Serie.
 
-Laufendes Programm: Livesender zeigen in DS video und Jellyfin als Beschreibung die laufende Sendung („Jetzt 20:15–21:45: …“, Text, „Danach …“). Öffentlich-rechtliche Sender (Das Erste, ZDF, 3sat, arte, KiKA, phoenix, ONE, tagesschau24, ARD-alpha, ZDFinfo, ZDFneo und die Dritten) kommen aus den Programmdaten von ARD und ZDF – wie in der App „Zapp“ von MediathekView –, übrige Sender einer Senderliste vom Receiver (OpenWebif). Livestreams aus der TV-Mediathek bekommen außerdem das Bild der laufenden Sendung als Cover und Banner; Sender einer Senderliste behalten ihr Logo. Besteht eine Serie nur aus einem Livestream (z.B. ein Abo „Arte“ auf den Livestream), zeigt auch die Serie Beschreibung, Cover und Banner der laufenden Sendung (unter „Cover und Banner“ Hochgeladenes hat Vorrang). Für Serien nur aus Sendern gibt es keine Metadaten-Suche – der Name ist frei gewählt, eine Suche fände fremde Serien. Im Reiter „TV-Mediatheken“ steht je Abo, wie viele Sender ein laufendes Programm haben, und gegebenenfalls warum es fehlt. DS video auf dem iPhone zeigt in der Folgenübersicht die Bilder, die es einmal geladen hat; das Bild der laufenden Sendung erscheint dort erst in der Ansicht des Senders.
+Laufendes Programm: Livesender zeigen in DS video und Jellyfin als Beschreibung die laufende Sendung („Jetzt 20:15–21:45: …“, Text, „Danach …“). Öffentlich-rechtliche Sender (Das Erste, ZDF, 3sat, arte, KiKA, phoenix, ONE, tagesschau24, ARD-alpha, ZDFinfo, ZDFneo und die Dritten) kommen aus den Programmdaten von ARD und ZDF – wie in der App „Zapp“ von MediathekView –, übrige Sender einer Senderliste vom Receiver (OpenWebif). Als Bild zeigen alle Livesender ihr Senderlogo (ab 0.7.3 auch die Livestreams aus der TV-Mediathek – nicht mehr das Bild der laufenden Sendung). Das Logo wird wie bei Senderlisten bei tv-logos und iptv-org gesucht: öffentlich-rechtliche Sender über ihre Programmzuordnung („ARD ONE Livestream“ → ONE, „ARD Tagesschau Livestream“ → tagesschau24), sonst nach dem Namen („HR Livestream“ → HR) bzw. dem Sender laut Mediathek. Ohne passendes Logo bleibt der Livestream ohne Bild (das Bild der Sendungsseite zeigt meist die laufende Sendung); es wird später erneut gesucht. Eine Serie nur aus Livestreams (z.B. Abo „ARD Live“ auf die Livestreams von Das Erste, ONE, tagesschau24 und ARD-alpha) bekommt ein einziges Logo als Cover und Banner: das zu ihrem Namen („ARD Live“ → ARD), sonst das des ersten Senders – kein Mosaik wie bei Senderlisten. Sie zeigt als Beschreibung die laufende Sendung (unter „Cover und Banner“ Hochgeladenes hat Vorrang). Für Serien nur aus Sendern gibt es keine Metadaten-Suche – der Name ist frei gewählt, eine Suche fände fremde Serien. Im Reiter „TV-Mediatheken“ steht je Abo, wie viele Sender ein laufendes Programm haben, und gegebenenfalls warum es fehlt. DS video auf dem iPhone zeigt in der Folgenübersicht die Bilder, die es einmal geladen hat; ein neues Senderlogo erscheint dort erst in der Ansicht des Senders.
 
 Hinweise:
 - Gelesen werden `#EXTINF`-Einträge mit Name, `tvg-logo` und `group-title` (steht als Beschreibung). Übernommen werden Adressen mit http/https (auch im Heimnetz, z.B. vom Sat-Receiver), höchstens 1000 Sender, Datei bis 16 MB. Adressen wie `rtsp://` oder `udp://` können die Apps nicht abspielen und werden übersprungen. Eine einzelne HLS-Liste mit Segmenten (ein Stream statt einer Senderliste) wird abgelehnt.
 - HLS-Adressen gehen unverändert an den Player, der die Teile direkt von der Quelle lädt (auch ohne „.m3u8“ in der Adresse, am Inhalt erkannt).
+- Ab 0.7.3: `#EXTVLCOPT:program=…` (Receiver, die mehrere Programme in einem Strom senden, z.B. PCTV Broadway) wählt Bild und Ton dieses Programms; Frequenzangaben hinter dem Namen („Das Erste HD @ 11493 MHz“) entfallen. Bei Livestreams merkt sich DS Video Revival, was FFmpeg über das Bild meldet: Sender mit Bild in Vollbildern (H.264, z.B. 720p der öffentlich-rechtlichen HD-Sender) laufen ab dem zweiten Start ohne Neukodieren – das entlastet die NAS. Umgewandelt wird per VAAPI (Intel-Grafik), falls vorhanden, sonst mit der CPU. Schafft die NAS das nicht in Echtzeit (Bild ruckelt), steht das nach einer knappen Minute im Protokoll und ab dem nächsten Sender wird sparsam umgewandelt (bis 720p, 25 Bilder/s); Einstellungen → „Live-TV umwandeln“: automatisch, volle Qualität oder sparsam. Kommt schon der Strom zu langsam an, nennt das Protokoll Netzwerk oder Receiver als Ursache. Die Weboberfläche zeigt bei Sendern das laufende Programm („Jetzt …“, „Danach …“). Spielt VLC eine Live-HLS-Liste, startet sie etwas später (ca. 12 s statt 5 s): VLC braucht mehr Vorrat, sonst stockt das Bild.
+- **DS video auf Android TV** (ab 0.7.3): Sender einer Senderliste gehen als Original-Strom direkt an den Player (VLC & Co.) – ohne HLS, ohne Puffern, mit Originalton; bei `#EXTVLCOPT:program=…` nur dieses Programm. Spielt der eingebaute Player des Fernsehers den Strom nicht ab: Einstellungen → „Live-TV … direkt an den Player“ ausschalten (dann HLS).
+- **PCTV Broadway** (ab 0.7.3, Versuch): Die exportierte Senderliste lässt sich direkt hochladen. Programmdaten der Privatsender kommen vom Broadway selbst (`/TVC/user/data/epg`, Sendernummer aus `/TVC/user/data/tv/channels`, Anmeldung aus der Liste), öffentlich-rechtliche wie sonst von ARD/ZDF. Beim Broadway mit LAN und WLAN die Liste mit der LAN-Adresse nehmen.
 - Andere Livestreams (z.B. MPEG-TS vom Sat-Receiver) laufen in DS video, den Jellyfin-Apps und der Weboberfläche als Live-HLS über FFmpeg: Das Bild wird in Vollbilder umgerechnet und als H.264 kodiert (HD-Sender senden 1080i, iPhone und iPad zeigen solche Halbbilder nicht an), der Ton der besten Spur wird zu AAC. Das Bild kommt nach rund 5 Sekunden. Je laufendem Sender ist das eine Umwandlung (zählt bei „Gleichzeitige Umwandlungen“). Fordert eine App „raw“ an, geht der Strom unverändert durch.
 - Verschlüsselte Sender (z.B. HD+) liefert der Receiver nur entschlüsselt, wenn er sie entschlüsseln kann (CI-Modul oft nur für den gerade eingeschalteten Sender). Kommt kein Bild, steht nach 20 Sekunden die Meldung von FFmpeg im Protokoll.
 - Livestreams (`#EXTINF:-1`) speichern keine Wiedergabeposition und lassen sich nicht herunterladen; Einträge mit Laufzeit (Abruf) behalten ihre Position. In den DS-video-Apps steht bei Livestreams als Laufzeit 24:00:00 – sonst fragen die Apps nach jedem Zurückgehen „Nächstes Video … wiedergeben?“.

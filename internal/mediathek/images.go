@@ -20,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -64,7 +65,7 @@ func (m *Manager) Images(ctx context.Context) {
 		}
 	}
 	if m.Cfg().Mediathek.Enabled {
-		var logos, stills []library.MediathekImage
+		var logos, lives, stills []library.MediathekImage
 		// Senderlogos: nach einer Stunde erneut (Run prüft alle 30 Minuten);
 		// nach dem Start und nach „Jetzt aktualisieren“ sofort (z.B. nach
 		// einem Update)
@@ -76,17 +77,24 @@ func (m *Manager) Images(ctx context.Context) {
 		m.logosTried, m.logosNow = true, false
 		m.mu.Unlock()
 		for _, t := range m.Lib.MediathekImageTargets(imageRetry, listRetry) {
-			if t.List {
+			switch {
+			case t.List:
 				logos = append(logos, t)
-			} else {
+			case t.Live:
+				lives = append(lives, t)
+			default:
 				stills = append(stills, t)
 			}
 		}
-		// 1. Senderlogos der Senderlisten (klein, schnell – zuerst)
+		// 1. Senderlogos der Senderlisten und der Livestreams (klein, schnell –
+		// zuerst)
 		if len(logos) > 0 {
 			m.listLogos(ctx, logos)
 		}
-		m.listPosters(ctx) // Plakat der Senderlisten aus den Logos
+		if len(lives) > 0 {
+			m.liveLogos(ctx, lives)
+		}
+		m.listPosters(ctx) // Plakat der Senderlisten (und reinen Livestream-Serien) aus den Logos
 		// 2. Serien ohne Plakat aus den Metadaten: Bild des Senders
 		for i, t := range m.Lib.MediathekShowTargets(imageRetry) {
 			if ctx.Err() != nil || !m.Cfg().Mediathek.Enabled {
@@ -232,6 +240,91 @@ func (m *Manager) listLogos(ctx context.Context, targets []library.MediathekImag
 		}
 	}
 	m.mu.Unlock()
+}
+
+// liveLogos: Senderlogos der Livestreams der TV-Mediathek – statt des Bildes
+// der Sendungsseite bzw. der laufenden Sendung, wie bei den Sendern einer
+// Senderliste. Gesucht wird nach dem Namen (tv-logos, iptv-org): Titel ohne
+// „Livestream“ („HR Livestream“ → „HR“), dann der Sender laut Mediathek. Ohne
+// Logo bleibt das bisherige Bild; fehlt auch das, das Bild der Sendungsseite.
+func (m *Manager) liveLogos(ctx context.Context, targets []library.MediathekImage) {
+	ix := m.logos(ctx)
+	dead := map[string]error{}
+	res := map[int]string{}
+	ok, fail, last := 0, 0, ""
+	for i, t := range targets {
+		if ctx.Err() != nil || !m.Cfg().Mediathek.Enabled {
+			break
+		}
+		if i > 0 {
+			time.Sleep(50 * time.Millisecond)
+		}
+		var p string
+		err := fmt.Errorf("kein Logo zum Namen „%s“", t.Title)
+		if ix == nil {
+			err = errors.New("Logo-Datenbank nicht geladen")
+		}
+		lt := t
+		lt.Name += library.LiveLogoSuffix
+		for _, name := range liveLogoNames(t.Title, t.Channel) {
+			if cands := namedLogoURLs(ix, name); len(cands) > 0 {
+				if p, err = m.fetchLogo(ctx, lt, cands, dead); p != "" {
+					break
+				}
+			}
+		}
+		if p != "" {
+			ok++
+			res[t.FileID] = p
+			continue
+		}
+		// ohne Logo kein Bild – das der Sendungsseite zeigt oft die laufende
+		// Sendung (später erneut)
+		fail++
+		last = t.Title + ": " + stream.HideCredentials(err.Error())
+		res[t.FileID] = ""
+	}
+	m.Lib.SetMediathekImages(res)
+	if ok+fail > 0 {
+		log.Printf("mediathek: Senderlogos der Livestreams: %d geladen, %d ohne Logo%s", ok, fail,
+			map[bool]string{true: " (zuletzt: " + last + ")", false: ""}[last != ""])
+	}
+}
+
+// liveLogoNames: Namen für die Logosuche eines Livestreams – öffentlich-
+// rechtliche Sender über die Zuordnung des Programms („ARD ONE Livestream“ →
+// ONE, „ARD Tagesschau Livestream“ → tagesschau24), dann der Titel ohne
+// „Livestream“/„Live“, dann der Sender laut Mediathek (ohne Doppelte).
+func liveLogoNames(title, channel string) []string {
+	var out []string
+	if n := publicLogoNames[epgPublic(title, channel)]; n != "" {
+		out = append(out, strings.ToLower(n))
+	}
+	for _, s := range []string{title, channel} {
+		var ts []string
+		for _, t := range logoTokens(s) {
+			if t != "livestream" && t != "live" && t != "stream" {
+				ts = append(ts, t)
+			}
+		}
+		if n := strings.Join(ts, " "); n != "" && !slices.Contains(out, n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// publicLogoNames: Quelle des Programms (epgPublic) → Name des Logos bei
+// tv-logos bzw. iptv-org (Schreibweise wie dort: „Thuringen“).
+var publicLogoNames = map[string]string{
+	"ard:das_erste": "ARD", "ard:tagesschau24": "tagesschau24", "ard:one": "ONE", "ard:ard_alpha": "ARD alpha",
+	"ard:arte": "arte", "ard:hr": "hr", "ard:wdr": "WDR", "ard:sr": "SR Fernsehen", "ard:rb": "Radio Bremen",
+	"ard:swr_bw": "SWR BW", "ard:swr_rp": "SWR", "ard:br_sued": "BR", "ard:br_nord": "BR",
+	"ard:mdr_sachsen": "MDR", "ard:mdr_sachsen_anhalt": "MDR Sachsen-Anhalt", "ard:mdr_thueringen": "MDR Thuringen",
+	"ard:ndr_nds": "NDR", "ard:ndr_hh": "NDR Hamburg", "ard:ndr_sh": "NDR Schleswig-Holstein",
+	"ard:ndr_mv": "NDR Mecklenburg-Vorpommern", "ard:rbb_berlin": "rbb Berlin", "ard:rbb_brandenburg": "rbb Brandenburg",
+	"zdf:zdf": "ZDF", "zdf:3sat": "3sat", "zdf:ki.ka": "KiKA", "zdf:phoenix": "phoenix", "zdf:zdfinfo": "ZDFinfo",
+	"zdf:ZDFneo": "ZDFneo",
 }
 
 // fetchLogo: erstes ladbares Logo eines Senders (siehe listLogos).

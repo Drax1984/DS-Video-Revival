@@ -25,6 +25,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/webapi"
@@ -101,13 +102,16 @@ func streamOpen(c *Ctx) {
 	if f.ID < stream.ProducedBase {
 		c.Lib.SetPlayed(c.Sess.Account, f.ID) // last_watched: zurück zur zuletzt gespielten Folge bzw. zum Sender
 	}
-	if LiveListEntry(f) && format == "raw" && tvApp(c) {
+	if LiveListEntry(f) && format == "raw" && tvApp(c) && c.S.Cfg().LiveTVHLS {
 		// DS video für Android TV fordert „raw“ an (Container unbekannt, kein
 		// „support_transcode“) und gibt den Strom dann an einen fremden Player
 		// (needOpenThirdPartyPlayer) – der Player des Fernsehers scheiterte am
 		// MPEG-TS des Receivers („Video kann nicht abgespielt werden“, Feldtest
 		// 0.7.0-0017). Die App nimmt das Format aus der Antwort: Mit „hls“
 		// spielt ihr eigener Player (HlsRendererBuilder) die Live-HLS-Liste.
+		// Seit 0.7.3 nur mit Einstellung „live_tv_hls“: Standard ist der
+		// Original-Strom direkt an den Player (VLC & Co. – ohne Puffern über
+		// HLS, mit Originalton), nur das gewählte Programm (tsfilter.go).
 		format = "hls"
 	}
 	if LiveListEntry(f) && format != "raw" {
@@ -124,6 +128,9 @@ func streamOpen(c *Ctx) {
 		how := "HLS des Senders, unverändert"
 		if !stream.IsRemoteHLS(f.Source()) {
 			how = "Senderliste, unverändert durchgereicht"
+			if p := f.LiveProgram(); p > 0 {
+				how += fmt.Sprintf(" (nur Programm %d)", p)
+			}
 		}
 		log.Printf("streaming: %s öffnet %q (%s, Gerät %q) → %s", c.Sess.Account, logName(c, f), format, op.Device, how)
 		webapi.OK(c.W, map[string]any{"format": format, "stream_id": st.ID})
@@ -162,6 +169,16 @@ func streamOpen(c *Ctx) {
 			if f.Probe != nil && f.Probe.VideoCodec != "h264" && f.Probe.VideoCodec != "hevc" {
 				d = transcodeFor(f.Probe, "", caps)
 			}
+		}
+	}
+	if cfg := c.S.Cfg(); d.Mode != stream.ModeDirect && !f.IsRemote() && !cfg.TranscodeFile(config.ClientDSVideo, f.Size) {
+		// Einstellungen: Umwandlung für DS video aus bzw. Datei unter der
+		// Mindestgröße – Originaldatei. Bei „hls“ antwortet das Paket mit „raw“:
+		// Die App nimmt das Format aus der Antwort (siehe oben, Android TV) und
+		// erwartet dann keine HLS-Liste.
+		d = stream.Decision{Mode: stream.ModeDirect, Reason: cfg.TranscodeWhy(config.ClientDSVideo)}
+		if format == "hls" {
+			format = "raw"
 		}
 	}
 	d.Client = caps.Name
@@ -294,6 +311,7 @@ func openLive(c *Ctx, f library.File, format string, op openParams) {
 		}
 	}
 	st := c.S.Streams.Open(c.Sess.Account, f.ID, f.Source(), format, op.Device)
+	d.Program = f.LiveProgram()
 	job, err := c.S.HLS.StartLive(c.Sess.Account, f.Source(), d, audio)
 	if err != nil {
 		c.S.Streams.Close(st.ID, c.Sess.Account)
@@ -426,7 +444,11 @@ func streamStream(c *Ctx) {
 			return
 		}
 	}
-	stream.ServeRaw(c.W, c.Req.HTTP, st.Path)
+	prog := 0
+	if f, ok := c.Lib.File(st.FileID); ok {
+		prog = f.LiveProgram()
+	}
+	stream.ServeRawProgram(c.W, c.Req.HTTP, st.Path, prog)
 }
 
 func streamClose(c *Ctx) {

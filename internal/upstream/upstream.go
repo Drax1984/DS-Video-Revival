@@ -195,10 +195,20 @@ func (c *Client) Call(ctx context.Context, cgi string, params url.Values) (map[s
 // CallFrom wie Call, mit der Adresse des eigentlichen Clients (X-Forwarded-For),
 // z.B. für Anmeldungen: DSMs Kontoschutz sieht dann den Client, nicht 127.0.0.1.
 func (c *Client) CallFrom(ctx context.Context, cgi string, params url.Values, clientIP string) (map[string]any, error) {
+	return c.call(ctx, cgi, params, clientIP, 10*time.Second)
+}
+
+// CallLong wie Call, für langsame Aufrufe (z.B. Remote-Ordner einhängen:
+// DSM wartet dabei auf das andere Gerät).
+func (c *Client) CallLong(ctx context.Context, cgi string, params url.Values, timeout time.Duration) (map[string]any, error) {
+	return c.call(ctx, cgi, params, "", timeout)
+}
+
+func (c *Client) call(ctx context.Context, cgi string, params url.Values, clientIP string, timeout time.Duration) (map[string]any, error) {
 	b := c.BaseURL()
 	target := *b
 	target.Path = strings.TrimRight(b.Path, "/") + "/webapi/" + cgi
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target.String(), strings.NewReader(params.Encode()))
 	if err != nil {

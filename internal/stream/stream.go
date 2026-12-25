@@ -129,6 +129,16 @@ func (mg *Manager) gc() {
 	}
 }
 
+// ServeRawProgram wie ServeRaw; Sender einer Senderliste mit Programmangabe
+// gehen als fortlaufender MPEG-TS nur mit diesem Programm weiter (tsfilter.go).
+func ServeRawProgram(w http.ResponseWriter, r *http.Request, path string, program int) {
+	if program > 0 && !IsRemoteHLS(path) && (strings.HasPrefix(path, "https://") || strings.HasPrefix(path, "http://")) {
+		ServeRemoteProgram(w, r, path, program)
+		return
+	}
+	ServeRaw(w, r, path)
+}
+
 // ServeRaw delivers the file with Range support (Direct Play).
 func ServeRaw(w http.ResponseWriter, r *http.Request, path string) {
 	if IsRemoteHLS(path) { // Livestream/HLS-Sendung: Liste des Senders weitergeben

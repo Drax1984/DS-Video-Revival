@@ -3,8 +3,6 @@ package mediathek
 import (
 	"bytes"
 	"context"
-	"crypto/sha1"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,10 +11,8 @@ import (
 	"log"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"regexp"
-	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,10 +25,11 @@ import (
 // TV-Mediathek): öffentlich-rechtliche Sender über die Programmdaten von ARD
 // und ZDF (wie die App „Zapp“ von MediathekView, github.com/mediathekview/
 // zapp-backend), übrige Sender einer Senderliste vom Receiver (OpenWebif,
-// /api/epgservicenow und /api/epgservicenext). Gilt für die Beschreibung;
-// Livestreams der TV-Mediathek bekommen außerdem das Bild der Sendung (Cover
-// und Banner), Sender einer Senderliste behalten ihr Logo. Besteht eine Serie
-// nur aus einem Livestream (Abo „Arte“), zeigt auch die Serie die Sendung.
+// /api/epgservicenow und /api/epgservicenext; PCTV Broadway, siehe pctvNow). Gilt nur für die
+// Beschreibung – als Bild zeigen alle Livesender ihr Senderlogo (Livestreams
+// der TV-Mediathek: siehe liveLogos), nicht das der laufenden Sendung. Besteht
+// eine Serie nur aus einem Livestream (Abo „Arte“), zeigt auch die Serie die
+// Sendung.
 
 // Adressen der Programmdaten (Variablen für Tests).
 var (
@@ -76,7 +73,8 @@ var ardChannels = map[string]string{
 // epgNames: Name des Senders (zusammengeschrieben, siehe epgName) → Quelle.
 var epgNames = map[string]string{
 	"daserste": "ard:das_erste", "ard": "ard:das_erste", "erste": "ard:das_erste",
-	"tagesschau24": "ard:tagesschau24", "one": "ard:one", "ardone": "ard:one",
+	"tagesschau24": "ard:tagesschau24", "tagesschau": "ard:tagesschau24", "ardtagesschau": "ard:tagesschau24",
+	"ardtagesschau24": "ard:tagesschau24", "one": "ard:one", "ardone": "ard:one",
 	"ardalpha": "ard:ard_alpha", "alpha": "ard:ard_alpha", "arte": "ard:arte", "artede": "ard:arte",
 	"hr": "ard:hr", "wdr": "ard:wdr", "sr": "ard:sr", "radiobremen": "ard:rb", "rb": "ard:rb",
 	"swr": "ard:swr_bw", "swrbw": "ard:swr_bw", "swrbadenwuerttemberg": "ard:swr_bw",
@@ -90,6 +88,8 @@ var epgNames = map[string]string{
 	"rbb":                      "ard:rbb_berlin", "rbbberlin": "ard:rbb_berlin", "rbbbrandenburg": "ard:rbb_brandenburg",
 	"zdf": "zdf:zdf", "3sat": "zdf:3sat", "dreisat": "zdf:3sat", "kika": "zdf:ki.ka", "phoenix": "zdf:phoenix",
 	"zdfinfo": "zdf:zdfinfo", "zdfneo": "zdf:ZDFneo", "neo": "zdf:ZDFneo",
+	// ältere Namen in Senderlisten von Receivern
+	"einsfestival": "ard:one", "mdrsanhalt": "ard:mdr_sachsen_anhalt",
 }
 
 // epgDrop: Wörter ohne Bedeutung für die Zuordnung.
@@ -148,10 +148,9 @@ func epgReceiver(streamURL, receiver string) (base, ref string) {
 }
 
 type epgResult struct {
-	now   library.LiveNow
-	image string // Adresse des Bildes der Sendung
-	err   error
-	code  int // HTTP-Status bei Fehlern (Receiver: Anmeldung)
+	now  library.LiveNow
+	err  error
+	code int // HTTP-Status bei Fehlern (Receiver: Anmeldung)
 }
 
 // epgLoop lädt das Programm, sobald eine Sendung zu Ende ist.
@@ -206,6 +205,8 @@ func (m *Manager) epgRound(ctx context.Context) {
 		} else if t.List {
 			if base, ref := epgReceiver(t.URL, receiverBase(a, t.URL)); base != "" {
 				key, host = "e2:"+base+"|"+ref, base
+			} else if base, id, name := epgPCTV(t.URL); base != "" {
+				key, host = "pctv:"+base+"|"+id+"|"+name, base
 			}
 		}
 		if key == "" {
@@ -240,6 +241,10 @@ func (m *Manager) epgRound(ctx context.Context) {
 			switch {
 			case src == "e2" && (errors.As(r.err, &ue) || r.code != 0 && r.code != http.StatusOK):
 				msg = "Receiver: " + receiverError(hostOf(host), r.code, nil, r.err).Error()
+			case src == "pctv" && r.code == http.StatusUnauthorized:
+				msg = "PCTV Broadway: Anmeldung abgelehnt – PIN in der Senderliste prüfen (Liste neu aus dem Gerät exportieren)"
+			case src == "pctv" && (errors.As(r.err, &ue) || r.code != 0 && r.code != http.StatusOK):
+				msg = "PCTV Broadway: " + receiverError(hostOf(host), r.code, nil, r.err).Error()
 			case errors.As(r.err, &ue):
 				msg = map[string]string{"ard": "ARD", "zdf": "ZDF"}[src] + ": " + hostOf(ue.URL) + " nicht erreichbar"
 			}
@@ -251,9 +256,6 @@ func (m *Manager) epgRound(ctx context.Context) {
 			continue
 		}
 		n := r.now
-		if !t.List && r.image != "" {
-			n.Image, n.Poster = m.epgImage(ctx, r.image)
-		}
 		if t.Single {
 			n.Show = t.ShowID
 		}
@@ -271,14 +273,7 @@ func (m *Manager) epgRound(ctx context.Context) {
 			delete(m.epgErr, a.ID)
 		}
 	}
-	clean := now.Sub(m.epgCleaned) > time.Hour
-	if clean {
-		m.epgCleaned = now
-	}
 	m.epgMu.Unlock()
-	if clean {
-		m.cleanEPGImages()
-	}
 }
 
 func (m *Manager) setEPGNext(item int, t time.Time) {
@@ -320,6 +315,12 @@ func (m *Manager) epgFetch(ctx context.Context, key string) epgResult {
 	case "e2":
 		base, ref, _ := strings.Cut(id, "|")
 		return m.receiverNow(ctx, base, ref)
+	case "pctv":
+		p := strings.SplitN(id, "|", 3)
+		for len(p) < 3 {
+			p = append(p, "")
+		}
+		return m.pctvNow(ctx, p[0], p[1], p[2], time.Now())
 	}
 	return epgResult{err: errors.New("unbekannte Quelle")}
 }
@@ -404,11 +405,10 @@ func parseARD(b []byte, now time.Time) epgResult {
 		EndDate   time.Time `json:"endDate"`
 	}
 	var evs []ev
-	var raws []json.RawMessage
 	for _, r := range doc.Events {
 		var e ev
 		if json.Unmarshal(r, &e) == nil && e.Title.Short != "" && !e.StartDate.IsZero() {
-			evs, raws = append(evs, e), append(raws, r)
+			evs = append(evs, e)
 		}
 	}
 	var res epgResult
@@ -437,59 +437,7 @@ func parseARD(b []byte, now time.Time) epgResult {
 	if next >= 0 {
 		res.now.NextTitle, res.now.NextStart = strings.TrimSpace(evs[next].Title.Short), evs[next].StartDate.Unix()
 	}
-	res.image = jsonImage(raws[cur])
 	return res
-}
-
-// jsonImage: erste Bildadresse in einem JSON-Objekt (Felder „src“, „url“,
-// „href“ in Bildangaben; Platzhalter „{width}“ → 1280). Die ARD-Daten
-// beschreiben Bilder nicht einheitlich – ohne Bild bleibt es beim Text.
-func jsonImage(raw json.RawMessage) string {
-	var v any
-	if json.Unmarshal(raw, &v) != nil {
-		return ""
-	}
-	var found string
-	var walk func(v any, imgCtx bool)
-	walk = func(v any, imgCtx bool) {
-		if found != "" {
-			return
-		}
-		switch x := v.(type) {
-		case map[string]any:
-			keys := make([]string, 0, len(x))
-			for k := range x {
-				keys = append(keys, k)
-			}
-			sort.Strings(keys)
-			for _, k := range keys {
-				lk := strings.ToLower(k)
-				in := imgCtx || strings.Contains(lk, "image") || strings.Contains(lk, "bild")
-				if s, ok := x[k].(string); ok && in && (lk == "src" || lk == "url" || lk == "href" || strings.Contains(lk, "image")) {
-					if u := imageURL(s); u != "" {
-						found = u
-						return
-					}
-				}
-				walk(x[k], in)
-			}
-		case []any:
-			for _, e := range x {
-				walk(e, imgCtx)
-			}
-		}
-	}
-	walk(v, false)
-	return found
-}
-
-func imageURL(s string) string {
-	s = strings.NewReplacer("{width}", "1280", "{Width}", "1280").Replace(strings.TrimSpace(s))
-	u, err := url.Parse(s)
-	if err != nil || u.Scheme != "https" && u.Scheme != "http" || u.Host == "" {
-		return ""
-	}
-	return u.String()
 }
 
 // ---------- ZDF ----------
@@ -551,9 +499,6 @@ func parseZDF(b []byte, now time.Time) epgResult {
 			Text         string    `json:"text"`
 			AirtimeBegin time.Time `json:"airtimeBegin"`
 			AirtimeEnd   time.Time `json:"airtimeEnd"`
-			Image        struct {
-				Layouts map[string]string `json:"layouts"`
-			} `json:"http://zdf.de/rels/image"`
 		} `json:"http://zdf.de/rels/cmdm/broadcasts"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
@@ -571,12 +516,6 @@ func parseZDF(b []byte, now time.Time) epgResult {
 		Start: x.AirtimeBegin.Unix(), End: x.AirtimeEnd.Unix(), Source: "ZDF"}
 	if x.AirtimeEnd.IsZero() {
 		res.now.End = 0
-	}
-	for _, l := range []string{"1280x720", "1920x1080", "768x432", "2400x1350"} {
-		if u := imageURL(x.Image.Layouts[l]); u != "" {
-			res.image = u
-			break
-		}
 	}
 	return res
 }
@@ -598,6 +537,197 @@ func (m *Manager) receiverNow(ctx context.Context, base, ref string) epgResult {
 	}
 	if nb, _, err := m.apiGet(ctx, base+"/api/epgservicenext"+q, nil, true); err == nil {
 		res = parseReceiver(b, nb)
+	}
+	return res
+}
+
+// PCTV Broadway: Die Senderliste des Geräts nennt Sender als
+// „…/basicauth/TVC/Preview?channel=i111:DDvbS2:f11493750:…“ (Anmeldung
+// „User:<MD5 der PIN>“ in der Adresse). Programmdaten liefert
+// /TVC/user/data/epg?ids=<Sender>&extended=1&start=…&end=… (Millisekunden)
+// als [{Id, Entries:[{Title, StartTime, EndTime, ShortDescription,
+// LongDescription}]}] – so fragt das Kodi-Addon pvr.pctv
+// (github.com/kodi-pvr/pvr.pctv, PctvData.cpp). Die Sendernummer („Id“)
+// stammt aus /TVC/user/data/tv/channels?available=1 ([{Id, DisplayName}]):
+// „i111“ der Senderliste, falls es diese Nummer gibt, sonst der Sender mit
+// dem Namen aus „…:nDas+Erste+HD“ bzw. dem Namen in der Liste.
+var pctvChanRe = regexp.MustCompile(`^i?(\d+)(?::|$)`)
+
+// epgPCTV: Basisadresse (mit Anmeldung), Sendernummer laut Senderliste und
+// Sendername eines Broadway-Senders.
+func epgPCTV(streamURL string) (base, id, name string) {
+	u, err := url.Parse(streamURL)
+	if err != nil || u.Host == "" {
+		return "", "", ""
+	}
+	i := strings.Index(u.Path, "/TVC/Preview")
+	if i < 0 {
+		return "", "", ""
+	}
+	// nicht u.Query(): der Wert enthält „;“ (Tonspuren), das Go als Trenner ablehnt
+	for _, kv := range strings.Split(u.RawQuery, "&") {
+		v, ok := strings.CutPrefix(kv, "channel=")
+		if !ok {
+			continue
+		}
+		m := pctvChanRe.FindStringSubmatch(v)
+		if m == nil {
+			continue
+		}
+		for _, part := range strings.Split(v, ":") {
+			if n, ok := strings.CutPrefix(part, "n"); ok && n != "" {
+				if d, err := url.QueryUnescape(n); err == nil {
+					name = d
+				}
+			}
+		}
+		b := url.URL{Scheme: u.Scheme, Host: u.Host, User: u.User, Path: u.Path[:i]}
+		return b.String(), m[1], name
+	}
+	return "", "", ""
+}
+
+// pctvChanList: Sender eines Broadway (Nummer → Name), je Durchlauf aktuell.
+type pctvChanList struct {
+	at    time.Time
+	names map[int]string
+}
+
+// pctvChannels: Senderliste des Broadway (zwischengespeichert, 6 Stunden).
+func (m *Manager) pctvChannels(ctx context.Context, base string) (map[int]string, error) {
+	m.epgMu.Lock()
+	c, ok := m.pctvChans[base]
+	m.epgMu.Unlock()
+	if ok && time.Since(c.at) < 6*time.Hour {
+		return c.names, nil
+	}
+	b, code, err := m.apiGet(ctx, base+"/TVC/user/data/tv/channels?available=1", nil, true)
+	if err != nil {
+		return nil, epgCodeErr{err, code}
+	}
+	var list []struct {
+		ID          int    `json:"Id"`
+		DisplayName string `json:"DisplayName"`
+		Name        string `json:"Name"`
+	}
+	if err := json.Unmarshal(b, &list); err != nil {
+		return nil, fmt.Errorf("Senderliste des Broadway unlesbar: %v", err)
+	}
+	names := map[int]string{}
+	for _, ch := range list {
+		n := ch.DisplayName
+		if n == "" {
+			n = ch.Name
+		}
+		names[ch.ID] = n
+	}
+	m.epgMu.Lock()
+	if m.pctvChans == nil {
+		m.pctvChans = map[string]pctvChanList{}
+	}
+	m.pctvChans[base] = pctvChanList{at: time.Now(), names: names}
+	m.epgMu.Unlock()
+	return names, nil
+}
+
+// epgCodeErr: Fehler mit HTTP-Status (Anmeldung).
+type epgCodeErr struct {
+	err  error
+	code int
+}
+
+func (e epgCodeErr) Error() string { return e.err.Error() }
+func (e epgCodeErr) Unwrap() error { return e.err }
+
+// pctvResolve: Sendernummer des Broadway zu Nummer bzw. Name aus der Liste.
+// Der Name entscheidet: Die Nummer aus der Adresse gilt nur, wenn der Sender
+// dort so heißt (sonst Programm eines fremden Senders) oder kein Name bekannt
+// ist.
+func pctvResolve(names map[int]string, id, name, title string) (string, bool) {
+	norm := func(s string) string { return strings.Join(logoTokens(s), "") }
+	if n, err := strconv.Atoi(id); err == nil {
+		if dn, ok := names[n]; ok && (name == "" && title == "" || norm(dn) == norm(name) || norm(dn) == norm(title)) {
+			return id, true
+		}
+	}
+	for _, want := range []string{name, title} {
+		if norm(want) == "" {
+			continue
+		}
+		for n, dn := range names {
+			if strings.EqualFold(dn, want) || norm(dn) == norm(want) {
+				return strconv.Itoa(n), true
+			}
+		}
+	}
+	return "", false
+}
+
+func (m *Manager) pctvNow(ctx context.Context, base, ch, name string, now time.Time) epgResult {
+	id := ch
+	if names, err := m.pctvChannels(ctx, base); err == nil {
+		r, ok := pctvResolve(names, ch, name, "")
+		if !ok {
+			return epgResult{err: fmt.Errorf("Receiver: Sender „%s“ (Nr. %s) nicht in der Senderliste des Broadway", name, ch)}
+		}
+		id = r
+	} else {
+		var ce epgCodeErr
+		if errors.As(err, &ce) && (ce.code == http.StatusUnauthorized || ce.code == http.StatusForbidden) {
+			return epgResult{err: fmt.Errorf("Receiver: %w", ce.err), code: ce.code}
+		}
+		// ohne Senderliste: Nummer aus der Adresse versuchen
+	}
+	q := fmt.Sprintf("?ids=%s&extended=1&start=%d&end=%d", url.QueryEscape(id), now.Add(-6*time.Hour).UnixMilli(), now.Add(8*time.Hour).UnixMilli())
+	b, code, err := m.apiGet(ctx, base+"/TVC/user/data/epg"+q, nil, true)
+	if err != nil {
+		return epgResult{err: fmt.Errorf("Receiver: %w", err), code: code}
+	}
+	return parsePCTV(b, now)
+}
+
+func parsePCTV(b []byte, now time.Time) epgResult {
+	var doc []struct {
+		Entries []struct {
+			Title            string  `json:"Title"`
+			StartTime        float64 `json:"StartTime"`
+			EndTime          float64 `json:"EndTime"`
+			ShortDescription string  `json:"ShortDescription"`
+			LongDescription  string  `json:"LongDescription"`
+		} `json:"Entries"`
+	}
+	if err := json.Unmarshal(b, &doc); err != nil {
+		return epgResult{err: fmt.Errorf("Receiver: keine Programmdaten (PCTV Broadway?): %v", err)}
+	}
+	var res epgResult
+	t := now.UnixMilli()
+	var nextStart float64
+	nextTitle := ""
+	for _, c := range doc {
+		for _, e := range c.Entries {
+			title := strings.TrimSpace(e.Title)
+			switch {
+			case title == "" || e.EndTime <= e.StartTime:
+			case e.StartTime <= float64(t) && float64(t) < e.EndTime:
+				short, long := strings.TrimSpace(e.ShortDescription), strings.TrimSpace(e.LongDescription)
+				if len(short) > len(long) {
+					short, long = long, short
+				}
+				if short == long || len(short) > 120 {
+					short = ""
+				}
+				res.now = library.LiveNow{Title: title, Subtitle: short, Text: long,
+					Start: int64(e.StartTime / 1000), End: int64(e.EndTime / 1000), Source: "Receiver"}
+			case e.StartTime > float64(t) && (nextStart == 0 || e.StartTime < nextStart):
+				nextStart, nextTitle = e.StartTime, title
+			}
+		}
+	}
+	if res.now.Title == "" {
+		return epgResult{}
+	}
+	if ns := int64(nextStart / 1000); nextTitle != "" && ns >= res.now.End {
+		res.now.NextTitle, res.now.NextStart = nextTitle, ns
 	}
 	return res
 }
@@ -665,61 +795,6 @@ func plainText(s string) string {
 		lines[i] = strings.TrimSpace(lines[i])
 	}
 	return strings.TrimSpace(nlRe.ReplaceAllString(strings.Join(lines, "\n"), "\n\n"))
-}
-
-// epgImage: Bild der Sendung laden (einmal je Adresse): 16:9 wie die
-// Szenenbilder und hochkant als Cover; "" bei Fehlern.
-func (m *Manager) epgImage(ctx context.Context, raw string) (img, poster string) {
-	if m.EPGDir == "" {
-		return "", ""
-	}
-	h := sha1.Sum([]byte(raw))
-	base := filepath.Join(m.EPGDir, hex.EncodeToString(h[:10]))
-	find := func(b string) string {
-		for _, ext := range []string{".jpg", ".png"} {
-			if library.ValidImage(b + ext) {
-				return b + ext
-			}
-		}
-		return ""
-	}
-	img, poster = find(base), find(base+"-cover")
-	if img != "" && (poster != "" || m.ffmpeg() == "") {
-		return img, poster
-	}
-	_ = os.MkdirAll(m.EPGDir, 0o750)
-	b, err := m.download(ctx, raw, imageAccept, maxImage, true)
-	if err != nil {
-		log.Printf("mediathek: Bild der Sendung nicht geladen: %v", err)
-		return img, poster
-	}
-	if img == "" {
-		if img, err = m.storeImage(ctx, b, base, fmt.Sprintf("scale='min(%d,iw)':-2", imageWidth)); err != nil {
-			log.Printf("mediathek: Bild der Sendung nicht nutzbar: %v", err)
-			return "", ""
-		}
-	}
-	if m.ffmpeg() != "" { // hochkant nur mit FFmpeg (sonst bleibt das Cover der Serie)
-		if p, err := m.storeImage(ctx, b, base+"-cover", posterFilter); err == nil {
-			poster = p
-		}
-	}
-	return img, poster
-}
-
-// cleanEPGImages: Bilder vergangener Sendungen (nach einem Tag) löschen.
-func (m *Manager) cleanEPGImages() {
-	if m.EPGDir == "" {
-		return
-	}
-	used := m.Lib.LiveImageFiles()
-	es, _ := os.ReadDir(m.EPGDir)
-	for _, e := range es {
-		p := filepath.Join(m.EPGDir, e.Name())
-		if info, err := e.Info(); err == nil && !used[p] && time.Since(info.ModTime()) > 24*time.Hour {
-			_ = os.Remove(p)
-		}
-	}
 }
 
 // receiverBase: Adresse von OpenWebif für einen Sender der Senderliste –

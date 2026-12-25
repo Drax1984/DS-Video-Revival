@@ -67,7 +67,8 @@ func (h *Handler) setTitle(w http.ResponseWriter, r *http.Request, sess auth.Ses
 	writeJSON(w, map[string]any{"ok": true, "title": title, "custom_title": t})
 }
 
-// setEdit: POST {kind, id, title, year, summary, actors[]} – Angaben von Hand
+// setEdit: POST {kind, id, title, year, summary, actors[], directors[],
+// writers[]} – Angaben von Hand
 // für Filme, Serien und Folgen (auch TV-Mediathek). Leere Felder bzw. Werte
 // gleich den automatischen = automatisch. Gilt in Weboberfläche, DS-video-
 // und Jellyfin-Apps und bleibt bei neuen Metadaten und Abgleichen erhalten.
@@ -77,12 +78,14 @@ func (h *Handler) setEdit(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		return
 	}
 	var req struct {
-		Kind    string   `json:"kind"`
-		ID      int      `json:"id"`
-		Title   string   `json:"title"`
-		Year    int      `json:"year"`
-		Summary string   `json:"summary"`
-		Actors  []string `json:"actors"`
+		Kind      string   `json:"kind"`
+		ID        int      `json:"id"`
+		Title     string   `json:"title"`
+		Year      int      `json:"year"`
+		Summary   string   `json:"summary"`
+		Actors    []string `json:"actors"`
+		Directors []string `json:"directors"`
+		Writers   []string `json:"writers"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req); err != nil {
 		jsonErr(w, http.StatusBadRequest, err.Error())
@@ -101,8 +104,12 @@ func (h *Handler) setEdit(w http.ResponseWriter, r *http.Request, sess auth.Sess
 	case len(req.Actors) > 100:
 		jsonErr(w, http.StatusBadRequest, "Zu viele Darsteller (höchstens 100)")
 		return
+	case len(req.Directors) > 30 || len(req.Writers) > 30:
+		jsonErr(w, http.StatusBadRequest, "Zu viele Namen bei Regie oder Drehbuch (höchstens 30)")
+		return
 	}
-	if !h.S.Lib.SetEdit(req.Kind, req.ID, library.EditInput{Title: req.Title, Year: req.Year, Summary: req.Summary, Actors: req.Actors}) {
+	if !h.S.Lib.SetEdit(req.Kind, req.ID, library.EditInput{Title: req.Title, Year: req.Year, Summary: req.Summary, Actors: req.Actors,
+		Directors: req.Directors, Writers: req.Writers}) {
 		http.NotFound(w, r)
 		return
 	}

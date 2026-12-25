@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -139,6 +140,15 @@ func TestEditEndpoint(t *testing.T) {
 	it, _ := lib.Item(id)
 	if it.Edit == nil || it.Edit.Year != 1999 || len(it.Edit.Actors) != 2 || it.Edit.Actors[1] != "Ben B" {
 		t.Fatalf("gespeichert: %+v", it.Edit)
+	}
+	// Regie und Drehbuch von Hand
+	code, m = post(`{"kind":"movie","id":` + itoa(id) + `,"title":"Film B","directors":["Clara C"],"writers":["Dora D","Emil E"," dora d"]}`)
+	meta := m["meta"].(map[string]any)
+	if code != 200 || fmt.Sprint(meta["directors"]) != "[Clara C]" || fmt.Sprint(meta["writers"]) != "[Dora D Emil E]" {
+		t.Fatalf("Regie/Drehbuch: %d %v", code, m)
+	}
+	if it, _ := lib.Item(id); len(it.Edit.Directors) != 1 || len(it.Edit.Writers) != 2 || it.Info().Directors[0] != "Clara C" {
+		t.Fatalf("Regie/Drehbuch gespeichert: %+v", it.Edit)
 	}
 	if code, _ := post(`{"kind":"movie","id":` + itoa(id) + `,"year":1500}`); code != 400 {
 		t.Fatalf("Jahr 1500 angenommen: %d", code)

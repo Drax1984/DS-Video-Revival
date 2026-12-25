@@ -304,8 +304,9 @@ func TestSenderlisteLive(t *testing.T) {
 }
 
 // TestLivestreamSerie: Serie nur aus einem Livestream der TV-Mediathek –
-// Beschreibung, Cover und Banner der laufenden Sendung (nicht die einer
-// gleichnamigen Serie aus TMDb).
+// Beschreibung der laufenden Sendung (nicht die einer gleichnamigen Serie aus
+// TMDb); als Bild das Senderlogo bzw. das Plakat daraus, nicht das Bild der
+// Sendung.
 func TestLivestreamSerie(t *testing.T) {
 	e := newEnv(t)
 	cfg := *e.s.Cfg()
@@ -321,10 +322,11 @@ func TestLivestreamSerie(t *testing.T) {
 		_ = os.WriteFile(p, b.Bytes(), 0o644)
 		return p
 	}
-	pic, cover := write("bild.jpg", 64, 36), write("cover.jpg", 40, 60)
+	logo, cover := write("a1-p1"+library.LiveLogoSuffix+".jpg", 64, 36), write("liste-plakat.jpg", 40, 60)
 	now := time.Now().Unix()
-	e.s.Lib.SetLiveNow(eps[0].ID, library.LiveNow{Title: "phoenix runde", Text: "Diskussion", Start: now - 60, End: now + 1800,
-		Image: pic, Poster: cover, Show: eps[0].ShowID})
+	e.s.Lib.SetLiveNow(eps[0].ID, library.LiveNow{Title: "phoenix runde", Text: "Diskussion", Start: now - 60, End: now + 1800, Show: eps[0].ShowID})
+	e.s.Lib.SetMediathekImages(map[int]string{eps[0].FileIDs[0]: logo})
+	e.s.Lib.SetShowChannelPoster(eps[0].ShowID, cover)
 	tok := e.login("anna")
 	sh := e.json("GET", "/Users/"+userID("anna")+"/Items/"+makeID(kShow, uint64(eps[0].ShowID)), tok, nil)
 	if ov := fmt.Sprint(sh["Overview"]); !strings.HasPrefix(ov, "Jetzt ") || !strings.Contains(ov, "Diskussion") {
@@ -333,8 +335,9 @@ func TestLivestreamSerie(t *testing.T) {
 	if p := e.h.imagePath(entry{kind: kShow, sh: mustShow(t, e, eps[0].ShowID)}, "Primary"); p != cover {
 		t.Fatalf("Cover: %q", p)
 	}
-	if p := e.h.imagePath(entry{kind: kShow, sh: mustShow(t, e, eps[0].ShowID)}, "Backdrop"); p != pic {
-		t.Fatalf("Banner: %q", p)
+	it, _ := e.s.Lib.Item(eps[0].ID)
+	if p := e.h.imagePath(entry{kind: kItem, it: it}, "Primary"); p != logo {
+		t.Fatalf("Bild der Folge: %q", p)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -20,6 +21,7 @@ import (
 
 	"dsvideorevival/internal/auth"
 	"dsvideorevival/internal/config"
+	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/vs"
 )
@@ -48,6 +50,7 @@ type Handler struct {
 	// runningWebPort: Port der Weboberfläche beim Start (für den Hinweis auf
 	// einen ausstehenden Neustart).
 	runningWebPort int
+	ff             ffState // FFmpeg 7 nachinstallieren (ffinstall.go)
 }
 
 // New creates the admin handler. scanCh triggers a library scan.
@@ -57,6 +60,11 @@ func New(s *vs.Server, cfgPath, logPath string, scanCh chan struct{}) *Handler {
 	if c := s.Cfg(); c != nil {
 		h.runningWebPort = portOf(c.ListenHTTP)
 	}
+	go func() { // FFmpeg später im Paket-Zentrum installiert: ohne Neustart einbinden
+		for range time.Tick(time.Minute) {
+			h.redetectFFmpeg()
+		}
+	}()
 	go func() {
 		for range time.Tick(time.Hour) {
 			h.gcRaw()
@@ -226,6 +234,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.browse(w, r, sid)
 	case "/dsvr/api/grant":
 		h.grant(w, r, sid)
+	case "/dsvr/api/net/discover":
+		h.netDiscover(w, r)
+	case "/dsvr/api/net/mount":
+		h.netMount(w, r, sid)
+	case "/dsvr/api/net/unmount":
+		h.netUnmount(w, r, sid)
+	case "/dsvr/api/net/remount":
+		h.netRemount(w, r, sid)
+	case "/dsvr/api/ffmpeg/install":
+		h.ffmpegInstall(w, r, sid)
 	default:
 		http.NotFound(w, r)
 	}
@@ -235,13 +253,25 @@ func (h *Handler) status(w http.ResponseWriter, sess auth.Session) {
 	c := h.S.Cfg()
 	type folderState struct {
 		config.Folder
-		Readable bool   `json:"readable"`
-		Error    string `json:"error,omitempty"`
+		Readable bool                `json:"readable"`
+		Error    string              `json:"error,omitempty"`
+		Net      []library.NetFolder `json:"net,omitempty"` // Netzwerkordner darin
 	}
 	var folders []folderState
 	for _, f := range c.Folders {
 		fs := folderState{Folder: f}
-		if _, err := os.ReadDir(f.Path); err != nil {
+		if h.S.Lib != nil {
+			fs.Net = h.S.Lib.NetFolders(f.Path)
+		}
+		rootOff := false
+		for _, n := range fs.Net {
+			if n.Path == filepath.Clean(f.Path) && !n.Online {
+				rootOff = true // nicht anfassen: Zugriffe können hängen
+			}
+		}
+		if rootOff {
+			fs.Error = "Netzwerkordner nicht erreichbar"
+		} else if _, err := os.ReadDir(f.Path); err != nil {
 			fs.Error = err.Error()
 		} else {
 			fs.Readable = true

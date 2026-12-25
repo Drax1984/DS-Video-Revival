@@ -66,6 +66,9 @@ type Decision struct {
 	// Viertel (gemessen), 3-s-Segmente lassen Start und Spulen früher beginnen.
 	Fast4K bool   `json:"fast4k,omitempty"`
 	Client string `json:"client,omitempty"` // Caps-Name (Wahl des Ton-Encoders)
+	// Program: Livestream – Dienst im Transportstrom (Senderliste,
+	// #EXTVLCOPT:program=…), 0 = FFmpeg wählt Bild und Ton selbst.
+	Program int `json:"program,omitempty"`
 	// Duration der Quelle (Sekunden). >0: vollständige, durchsuchbare HLS-Liste
 	// (VOD) – Springen/Fortsetzen an jede Stelle, FFmpeg startet bei Bedarf neu.
 	Duration float64 `json:"duration,omitempty"`

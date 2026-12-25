@@ -25,6 +25,9 @@ package vs
 // Eigene Festlegung (Wunsch Nutzer, 0.5.25): Die Wurzel zeigt die
 // Medienordner; ein geöffneter Ordner zeigt alle Medien darin samt
 // Unterordnern als flache Liste (kein Durchklicken), Titel wie in „Alle“.
+// Ausnahme Privatvideos (Wunsch Nutzer, 0.7.3): echte Ordnerstruktur –
+// Unterordner (mit Videos darin) als Ordner zum Öffnen, dazu die Videos, die
+// direkt im geöffneten Ordner liegen.
 
 import (
 	"encoding/base64"
@@ -102,7 +105,31 @@ func folderListing(c *Ctx, v2 bool) {
 	var fileTitles []string
 
 	dir, ok, id := resolveFolder(c, roots)
+	tree := homeVideoTree(c, libType, libID)
 	switch {
+	case ok && inAny(dir, roots) && tree:
+		// Privatvideos: Unterordner zum Öffnen, Videos direkt im Ordner
+		samsung := isSamsungTV(c.Req.HTTP)
+		shows := map[int]string{}
+		nPrev := c.Req.Int("preview_video", 4)
+		sub := map[string][]library.FileEntry{}
+		for _, e := range c.Lib.FilesUnder(dir) {
+			rel, err := filepath.Rel(dir, e.File.Path)
+			if err != nil || strings.HasPrefix(rel, "..") {
+				continue
+			}
+			if first, _, nested := strings.Cut(rel, string(filepath.Separator)); nested {
+				p := filepath.Join(dir, first)
+				sub[p] = append(sub[p], e)
+				continue
+			}
+			o, title := folderFileObject(c, e, add, v2, samsung, shows)
+			files = append(files, o)
+			fileTitles = append(fileTitles, title)
+		}
+		for p, entries := range sub {
+			folders = append(folders, folderObj{path: p, title: filepath.Base(p), count: len(entries), preview: previewVideos(c, entries, nPrev)})
+		}
 	case ok && inAny(dir, roots):
 		// Alle Medien im Ordner samt Unterordnern, ohne Unterordner-Objekte.
 		// DS video für Samsung-TV verwirft Dateiobjekte mit dem Typ der
@@ -113,19 +140,9 @@ func folderListing(c *Ctx, v2 bool) {
 		samsung := isSamsungTV(c.Req.HTTP)
 		shows := map[int]string{}
 		for _, e := range c.Lib.FilesUnder(dir) {
-			title := folderItemTitle(c, e.Item, shows)
-			meta := videoObject(c, e.Item, add, false)
-			meta["type"] = kindType(e.Item.Kind)
-			o := map[string]any{"id": strconv.Itoa(e.File.ID), "title": title,
-				"type": kindType(e.Item.Kind), "file_count": 0, "preview_video": []any{},
-				"additional": map[string]any{"metadata": meta}}
-			if v2 {
-				o["path"], o["sharepath"] = e.File.Path, sharePath(e.File.Path)
-			} else if samsung {
-				o["type"] = "file"
-			}
+			o, title := folderFileObject(c, e, add, v2, samsung, shows)
 			files = append(files, o)
-			fileTitles = append(fileTitles, library.SortTitle(title)+"\x00"+filepath.Base(e.File.Path))
+			fileTitles = append(fileTitles, title)
 		}
 	case ok:
 		c.S.Rec.Record(c.Req.API, c.Req.Version, c.Req.Method, "Ordner außerhalb der Medienordner – leere Liste", paramKeys(c.Req.Params))
@@ -181,6 +198,42 @@ func folderListing(c *Ctx, v2 bool) {
 		key = "object"
 	}
 	webapi.OK(c.W, map[string]any{key: objs, "offset": off, "total": total})
+}
+
+// folderFileObject: Dateiobjekt des Ordnerbrowsers und Sortierschlüssel.
+func folderFileObject(c *Ctx, e library.FileEntry, add []string, v2, samsung bool, shows map[int]string) (map[string]any, string) {
+	title := folderItemTitle(c, e.Item, shows)
+	meta := videoObject(c, e.Item, add, false)
+	meta["type"] = kindType(e.Item.Kind)
+	o := map[string]any{"id": strconv.Itoa(e.File.ID), "title": title,
+		"type": kindType(e.Item.Kind), "file_count": 0, "preview_video": []any{},
+		"additional": map[string]any{"metadata": meta}}
+	if v2 {
+		o["path"], o["sharepath"] = e.File.Path, sharePath(e.File.Path)
+	} else if samsung {
+		o["type"] = "file"
+	}
+	return o, library.SortTitle(title) + "\x00" + filepath.Base(e.File.Path)
+}
+
+// homeVideoTree: Ordnerbrowser der Privatvideos (Bibliothekstyp home_video;
+// ohne Typ in der Anfrage: alle Medienordner dieser Bibliothek sind
+// Privatvideos) – zeigt die echte Ordnerstruktur.
+func homeVideoTree(c *Ctx, libType string, libID int) bool {
+	if libType != "" {
+		return libType == "home_video"
+	}
+	n := 0
+	for _, f := range c.S.Cfg().Folders {
+		if f.LibraryID != libID {
+			continue
+		}
+		if f.Type != "home_video" {
+			return false
+		}
+		n++
+	}
+	return n > 0
 }
 
 // previewVideos: bis zu n (höchstens 4) zufällig gewählte Titel mit Plakat –

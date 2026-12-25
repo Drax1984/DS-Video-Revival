@@ -24,6 +24,17 @@ var remoteClient = &http.Client{Transport: &http.Transport{
 // Download) – mit Bereichsanfragen, damit Spulen funktioniert. name: Dateiname
 // für den Download (leer = abspielen).
 func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
+	serveRemote(w, r, src, name, 0)
+}
+
+// ServeRemoteProgram wie ServeRemote für Sender einer Senderliste: Ist der
+// Strom ein fortlaufender MPEG-TS, geht nur das Programm program weiter
+// (#EXTVLCOPT:program=…, tsfilter.go) – sonst unverändert.
+func ServeRemoteProgram(w http.ResponseWriter, r *http.Request, src string, program int) {
+	serveRemote(w, r, src, "", program)
+}
+
+func serveRemote(w http.ResponseWriter, r *http.Request, src, name string, program int) {
 	method := http.MethodGet
 	if r.Method == http.MethodHead {
 		method = http.MethodHead
@@ -46,6 +57,7 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 	}
 	defer resp.Body.Close()
 	body := bufio.NewReaderSize(resp.Body, 64<<10)
+	var src2 io.Reader = body
 	if method == http.MethodGet && name == "" && resp.StatusCode == http.StatusOK {
 		// Senderlisten: Adressen ohne „.m3u8“ können trotzdem HLS-Listen sein
 		// (dann mit absoluten Adressen weitergeben wie ServeRemoteHLS), oder
@@ -67,6 +79,10 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 			(ct == "" || strings.HasPrefix(ct, "application/octet-stream") || strings.HasPrefix(ct, "text/")) {
 			resp.Header.Set("Content-Type", "video/mp2t") // MPEG-TS (Sync-Byte 0x47)
 		}
+		if program > 0 && len(head) > 0 && head[0] == 0x47 && resp.ContentLength <= 0 {
+			src2 = NewTSProgramFilter(body, program, src) // fortlaufender Strom: nur dieses Programm
+			resp.Header.Del("Accept-Ranges")
+		}
 	}
 	for _, h := range []string{"Content-Type", "Content-Length", "Content-Range", "Accept-Ranges", "Last-Modified", "ETag"} {
 		if v := resp.Header.Get(h); v != "" {
@@ -80,7 +96,7 @@ func ServeRemote(w http.ResponseWriter, r *http.Request, src, name string) {
 	if method != http.MethodGet {
 		return
 	}
-	n, rerr, werr := copyBody(w, body)
+	n, rerr, werr := copyBody(w, src2)
 	if werr != nil || rerr == nil || resp.ContentLength <= 0 || n >= resp.ContentLength {
 		return // fertig, Player weg oder Länge unbekannt
 	}

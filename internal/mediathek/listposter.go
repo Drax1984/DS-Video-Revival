@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"dsvideorevival/internal/library"
+	"dsvideorevival/internal/stream"
 )
 
 // Plakat und Banner der Serien aus Senderlisten: die Logos der ersten Sender
@@ -28,7 +29,9 @@ const (
 )
 
 // listPosters erneuert Plakat und Banner, wenn sich die ersten Logos
-// geändert haben.
+// geändert haben. Serien nur aus Livestreams der TV-Mediathek bekommen ein
+// einziges Logo (siehe liveShowLogo); ohne Logo kein Bild statt des Bildes der
+// Sendungsseite (zeigt oft die laufende Sendung).
 func (m *Manager) listPosters(ctx context.Context) {
 	ff := ""
 	if m.FFmpeg != nil {
@@ -37,28 +40,116 @@ func (m *Manager) listPosters(ctx context.Context) {
 	if ff == "" || m.ImageDir == "" {
 		return
 	}
+	dead := map[string]error{}
 	for _, t := range m.Lib.ListShowPosters(listBackdropLogos) {
 		if ctx.Err() != nil {
 			return
 		}
+		if t.Live {
+			logo := m.liveShowLogo(ctx, t, dead)
+			if logo == "" && len(t.Logos) > 0 {
+				logo = t.Logos[0]
+			}
+			if logo == "" { // noch kein Logo: kein fremdes Bild stehen lassen
+				if t.Poster && t.CurrentPoster != "" && !strings.HasPrefix(filepath.Base(t.CurrentPoster), "liste-") {
+					m.Lib.SetShowChannelPoster(t.ShowID, "")
+				}
+				if t.Backdrop && t.CurrentBackdrop != "" && !strings.HasPrefix(filepath.Base(t.CurrentBackdrop), "liste-") {
+					m.Lib.SetShowChannelBackdrop(t.ShowID, "")
+				}
+				continue
+			}
+			t.Logos = []string{logo}
+		}
+		pcols, bcols := 2, 4
+		if t.Live { // ein Logo, groß
+			pcols, bcols = 1, 2
+		}
 		if t.Poster {
 			logos := t.Logos[:min(len(t.Logos), listPosterLogos)]
-			if p, ok := m.listImage(ctx, ff, t.ShowID, "plakat", logos, t.CurrentPoster, 600, 900, 2); ok {
+			if p, ok := m.listImage(ctx, ff, t.ShowID, "plakat", logos, t.CurrentPoster, 600, 900, pcols); ok {
 				m.Lib.SetShowChannelPoster(t.ShowID, p)
 			}
 		}
 		if t.Backdrop {
-			if p, ok := m.listImage(ctx, ff, t.ShowID, "banner", t.Logos, t.CurrentBackdrop, 1280, 720, 4); ok {
+			if p, ok := m.listImage(ctx, ff, t.ShowID, "banner", t.Logos, t.CurrentBackdrop, 1280, 720, bcols); ok {
 				m.Lib.SetShowChannelBackdrop(t.ShowID, p)
 			}
 		}
 	}
 }
 
+// liveShowLogo: Senderlogo zum Namen einer Serie nur aus Livestreams („ARD
+// Live“ → ARD, „MDR Live“ → MDR). Nur wenn jedes Wort des Namens auch in
+// einem Titel oder Sender der Livestreams vorkommt – „Meine Sender“ oder
+// „RBTV Live“ (Radio Bremen) nehmen das Logo des ersten Senders.
+func (m *Manager) liveShowLogo(ctx context.Context, t library.ListShowPoster, dead map[string]error) string {
+	name := liveShowName(t.Title, t.Names)
+	if name == "" {
+		m.Lib.SetShowChannelLogo(t.ShowID, "")
+		return ""
+	}
+	sum := sha1.Sum([]byte(name))
+	base := fmt.Sprintf("serie-%d-%x%s", t.ShowID, sum[:3], library.LiveLogoSuffix)
+	if strings.HasPrefix(filepath.Base(t.CurrentLogo), base) && library.ValidImage(t.CurrentLogo) {
+		return t.CurrentLogo
+	}
+	m.logoMu.Lock()
+	tried, ok := m.showLogoTried[base]
+	m.logoMu.Unlock()
+	if ok && time.Since(tried) < time.Hour { // erst später erneut
+		return ""
+	}
+	cands := namedLogoURLs(m.logos(ctx), name)
+	p := ""
+	if len(cands) > 0 {
+		var err error
+		if p, err = m.fetchLogo(ctx, library.MediathekImage{Name: base, Title: name}, cands, dead); err != nil {
+			log.Printf("mediathek: Senderlogo für Serie „%s“: %v", t.Title, stream.HideCredentials(err.Error()))
+		}
+	}
+	if p == "" {
+		m.logoMu.Lock()
+		if m.showLogoTried == nil {
+			m.showLogoTried = map[string]time.Time{}
+		}
+		m.showLogoTried[base] = time.Now()
+		m.logoMu.Unlock()
+	}
+	m.Lib.SetShowChannelLogo(t.ShowID, p)
+	return p
+}
+
+// liveShowName: Name einer Serie aus Livestreams für die Logosuche – ohne
+// „Live“, „Livestream(s)“; leer, wenn ein Wort in keinem der Livestreams
+// (Titel, Sender) vorkommt.
+func liveShowName(title string, names []string) string {
+	have := map[string]bool{}
+	for _, n := range names {
+		for _, t := range logoTokens(n) {
+			have[t] = true
+		}
+		have[strings.Join(logoTokens(n), "")] = true
+	}
+	var ts []string
+	for _, t := range logoTokens(title) {
+		switch t {
+		case "live", "livestream", "livestreams", "stream", "streams", "tv":
+			continue
+		}
+		if !have[t] {
+			return ""
+		}
+		ts = append(ts, t)
+	}
+	return strings.Join(ts, " ")
+}
+
 // listImage: Bild aus den Logos (neu nur, wenn sich die Logos geändert
 // haben); ok = neu erstellt.
 func (m *Manager) listImage(ctx context.Context, ff string, show int, kind string, logos []string, current string, w, h, cols int) (string, bool) {
 	sum := sha1.New()
+	fmt.Fprintf(sum, "%d\n", cols) // Aufteilung gehört zum Bild
 	var newest time.Time
 	for _, p := range logos {
 		sum.Write([]byte(p + "\n"))
@@ -73,10 +164,10 @@ func (m *Manager) listImage(ctx context.Context, ff string, show int, kind strin
 		}
 	}
 	if err := logoMosaic(ctx, ff, logos, dst, w, h, cols); err != nil {
-		log.Printf("mediathek: %s für Senderliste (Serie %d): %v", kind, show, err)
+		log.Printf("mediathek: %s aus Senderlogos für Serie %d: %v", kind, show, err)
 		return "", false
 	}
-	log.Printf("mediathek: %s für Senderliste (Serie %d) aus %d Logos", map[string]string{"plakat": "Plakat", "banner": "Banner"}[kind], show, len(logos))
+	log.Printf("mediathek: %s aus %d Senderlogos für Serie %d", map[string]string{"plakat": "Plakat", "banner": "Banner"}[kind], len(logos), show)
 	return dst, true
 }
 

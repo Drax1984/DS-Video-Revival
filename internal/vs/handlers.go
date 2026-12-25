@@ -297,21 +297,19 @@ func serveImage(c *Ctx, backdrop bool) {
 	// Backdrop: mapper_id (App ConnectionManager). IDs sind über Objekte eindeutig.
 	id := c.Req.Int("id", c.Req.Int("mapper_id", -1))
 	var path string
-	list, changing := false, false // Sender einer Senderliste; Bild wechselt (Logo, laufende Sendung)
+	list, changing := false, false // Sender einer Senderliste; Bild wechselt (Logo kommt später)
 	_, isShow := c.Lib.Show(id)
 	// Kennungen sind über Objekte eindeutig: „type=tvshow“ mit der Kennung
 	// einer Folge liefert das Bild der Folge.
 	if it, ok := c.Lib.Item(id); ok && (c.Req.Str("type") != "tvshow" || !isShow) {
 		list = it.Kind == "episode" && c.S.Lib.ListItem(it)
-		changing = list || c.S.Lib.LiveImage(it.ID) != ""
+		changing = list || it.Kind == "episode" && c.S.Lib.NoNumber(it) // auch Livestreams der Mediathek
 		if backdrop {
 			// Hochgeladenes Banner vor Bildern neben der Datei (wie beim Plakat).
 			if it.CustomBackdrop != "" && library.ValidImage(it.CustomBackdrop) {
 				path = it.AppBackdropPath()
-			} else if path = c.S.Lib.LiveImage(it.ID); path == "" {
-				if path = findBackdrop(c, it); path == "" {
-					path = it.BackdropPath()
-				}
+			} else if path = findBackdrop(c, it); path == "" {
+				path = it.BackdropPath()
 			}
 		} else if path = it.PosterPath(); it.Kind == "episode" {
 			path = episodePoster(c, it) // wie poster_mtime
@@ -320,9 +318,7 @@ func serveImage(c *Ctx, backdrop bool) {
 			c.S.logListImage(c, it, backdrop, path)
 		}
 	} else if sh, ok := c.Lib.Show(id); ok {
-		if path = showLiveImage(c, sh, backdrop); path != "" {
-			changing = true // Bild der laufenden Sendung
-		} else if backdrop {
+		if backdrop {
 			path = sh.AppBackdropPath()
 		} else {
 			path = sh.PosterPath()
@@ -360,7 +356,7 @@ func serveImage(c *Ctx, backdrop bool) {
 		ct = "image/png"
 	}
 	c.W.Header().Set("Content-Type", ct)
-	if changing { // Logos bzw. Bilder der laufenden Sendung wechseln: immer nachfragen
+	if changing { // Senderlogos können wechseln (erst Bild der Seite, dann Logo): immer nachfragen
 		c.W.Header().Set("Cache-Control", "no-cache")
 	}
 	http.ServeContent(c.W, c.Req.HTTP, "", st.ModTime(), f)

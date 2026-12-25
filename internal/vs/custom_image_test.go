@@ -173,7 +173,8 @@ func TestEpisodePosterFallback(t *testing.T) {
 }
 
 // TestLiveProgramme: Livesender zeigen die laufende Sendung als Beschreibung;
-// Livestreams der TV-Mediathek ihr Bild als Plakat und Banner.
+// Livestreams der TV-Mediathek als Plakat und Banner ihr Senderlogo (nicht das
+// Bild der Sendung).
 func TestLiveProgramme(t *testing.T) {
 	ts, _, dir := newTestServer(t, "local")
 	s := ts.Config.Handler.(*Server)
@@ -185,11 +186,11 @@ func TestLiveProgramme(t *testing.T) {
 	eps, _ := s.Lib.Items(library.Query{Kind: "episode"})
 	var b bytes.Buffer
 	_ = jpeg.Encode(&b, image.NewRGBA(image.Rect(0, 0, 64, 36)), nil)
-	pic := filepath.Join(dir, "sendung.jpg")
-	_ = os.WriteFile(pic, b.Bytes(), 0o644)
+	logo := filepath.Join(dir, "a2-z1"+library.LiveLogoSuffix+".jpg")
+	_ = os.WriteFile(logo, b.Bytes(), 0o644)
 	var cb bytes.Buffer
 	_ = jpeg.Encode(&cb, image.NewRGBA(image.Rect(0, 0, 40, 60)), nil)
-	cover := filepath.Join(dir, "sendung-cover.jpg")
+	cover := filepath.Join(dir, "liste-plakat.jpg") // Plakat aus dem Logo (listPosters)
 	_ = os.WriteFile(cover, cb.Bytes(), 0o644)
 	// Serie mit falschen Metadaten aus früheren Versionen (Suche nach „Livestream“)
 	s.Lib.SetShowMeta(eps[0].ShowID, &library.Meta{Source: "tmdb", Title: "Phoenix Runde", Summary: "falsch", Fetched: 1})
@@ -199,7 +200,10 @@ func TestLiveProgramme(t *testing.T) {
 		t.Fatalf("Metadaten der Live-Serie: %+v", sh.Meta)
 	}
 	now := time.Now().Unix()
-	s.Lib.SetLiveNow(eps[0].ID, library.LiveNow{Title: "heute journal", Text: "Nachrichten", Start: now - 60, End: now + 1800, Image: pic, Poster: cover, Show: eps[0].ShowID})
+	s.Lib.SetLiveNow(eps[0].ID, library.LiveNow{Title: "heute journal", Text: "Nachrichten", Start: now - 60, End: now + 1800, Show: eps[0].ShowID})
+	s.Lib.SetMediathekImages(map[int]string{eps[0].FileIDs[0]: logo})
+	s.Lib.SetShowChannelPoster(eps[0].ShowID, cover)
+	s.Lib.SetShowChannelBackdrop(eps[0].ShowID, logo)
 	sid := login(t, ts.URL)
 	r := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.TVShowEpisode"}, "version": {"1"}, "method": {"getinfo"}, "_sid": {sid},
 		"id": {strconv.Itoa(eps[0].ID)}, "additional": {`["summary","poster_mtime","backdrop_mtime"]`}})
@@ -230,7 +234,7 @@ func TestLiveProgramme(t *testing.T) {
 	if v, _ := ti["data"].(map[string]any)["video"].([]any); len(v) != 1 {
 		t.Fatalf("get_track_info: %v", ti)
 	}
-	// Serie nur aus dem Livestream: Beschreibung, Cover und Banner der Sendung
+	// Serie nur aus dem Livestream: Beschreibung der Sendung, Plakat und Banner aus dem Logo
 	shID := strconv.Itoa(eps[0].ShowID)
 	m := call(t, ts.URL, url.Values{"api": {"SYNO.VideoStation2.TVShow"}, "version": {"1"}, "method": {"getinfo"}, "id": {"[" + shID + "]"},
 		"additional": {`["summary","backdrop_mtime","poster_mtime"]`}, "_sid": {sid}})
@@ -256,8 +260,8 @@ func TestLiveProgramme(t *testing.T) {
 		var got bytes.Buffer
 		_, _ = got.ReadFrom(resp.Body)
 		resp.Body.Close()
-		if !bytes.Equal(got.Bytes(), want) || resp.Header.Get("Cache-Control") != "no-cache" {
-			t.Fatalf("Serie %s: %d Bytes, Cache-Control %q", api, got.Len(), resp.Header.Get("Cache-Control"))
+		if !bytes.Equal(got.Bytes(), want) {
+			t.Fatalf("Serie %s: %d Bytes", api, got.Len())
 		}
 	}
 }

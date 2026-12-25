@@ -49,7 +49,8 @@ Anmeldung über das DSM-Konto.
 
 - Synology NAS mit **DSM 7.2 oder neuer**
 - DSM-Updates (Firmware) sind jederzeit wie gewohnt möglich – DS Video Revival muss dafür weder deinstalliert noch neu installiert werden
-- Paket **ffmpeg7** aus der [SynoCommunity](https://synocommunity.com) für MKV/AVI, AC3/DTS-Ton, HEVC usw.
+- Paket **ffmpeg7** aus der [SynoCommunity](https://synocommunity.com) für MKV/AVI, AC3/DTS-Ton, HEVC usw. –
+  fehlt es, bietet die Weboberfläche an, es nach Zustimmung automatisch zu installieren
   (Paket-Zentrum → Einstellungen → Paketquellen → `https://packages.synocommunity.com`). Es ist als Abhängigkeit
   eingetragen: Fehlt es, bietet das Paket-Zentrum es bei der Installation mit an.
 - Internetzugang der NAS für Plakate und Inhalte (optional)

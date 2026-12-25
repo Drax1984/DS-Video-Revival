@@ -207,6 +207,13 @@ type Config struct {
 	// Umwandlung
 	MaxTranscodes int    `json:"max_transcodes"`
 	HWAccel       string `json:"hw_accel"` // auto | off
+	// Transcode: Umwandlung je Zugang aus, Mindestgröße (Einstellungen).
+	Transcode Transcode `json:"transcode"`
+	// LiveQuality: Umwandlung von Livestreams – auto (Standard), full, light
+	LiveQuality string `json:"live_quality,omitempty"`
+	// LiveTVHLS: DS video auf Android TV bekommt Sender einer Senderliste als
+	// HLS (für den Player des Fernsehers) statt des Original-Stroms (VLC …).
+	LiveTVHLS bool `json:"live_tv_hls,omitempty"`
 
 	// Port-Modus: DS Video Revival übernimmt 5000/5001, DSM läuft dahinter
 	// (Standard 5010/5011). Vorherige DSM-Werte für die Rücknahme.
@@ -225,6 +232,65 @@ type Config struct {
 	// /jellyfin auf dem Port der Weboberfläche bzw. über DSM (Port 5000/5001).
 	JellyfinEnabled bool `json:"jellyfin_enabled"`
 	JellyfinPort    int  `json:"jellyfin_port,omitempty"` // 0 = 8096
+}
+
+// Transcode: Umwandlung (Transkodierung und Umverpacken mit FFmpeg) je
+// Zugang. Aus bzw. unter der Mindestgröße bekommt der Player die
+// Originaldatei. Gilt für Dateien der Bibliothek – Sendungen der
+// TV-Mediatheken und Senderlisten laufen unverändert weiter.
+type Transcode struct {
+	OffWeb      bool `json:"off_web,omitempty"`      // Weboberfläche
+	OffDSVideo  bool `json:"off_dsvideo,omitempty"`  // DS-video-Apps
+	OffJellyfin bool `json:"off_jellyfin,omitempty"` // Jellyfin-Apps
+	// MinMB: erst ab dieser Dateigröße umwandeln (MiB), 0 = jede Größe.
+	MinMB int `json:"min_mb,omitempty"`
+}
+
+// Zugänge für TranscodeOn/TranscodeFile.
+const (
+	ClientWeb      = "web"
+	ClientDSVideo  = "dsvideo"
+	ClientJellyfin = "jellyfin"
+)
+
+// TranscodeOn: Umwandlung für den Zugang eingeschaltet?
+func (c Config) TranscodeOn(client string) bool {
+	switch client {
+	case ClientWeb:
+		return !c.Transcode.OffWeb
+	case ClientDSVideo:
+		return !c.Transcode.OffDSVideo
+	case ClientJellyfin:
+		return !c.Transcode.OffJellyfin
+	}
+	return true
+}
+
+// TranscodeFile: darf eine Datei dieser Größe für den Zugang automatisch
+// umgewandelt werden? Unbekannte Größe (0) zählt nicht als zu klein.
+func (c Config) TranscodeFile(client string, size int64) bool {
+	if !c.TranscodeOn(client) {
+		return false
+	}
+	return c.Transcode.MinMB <= 0 || size <= 0 || size >= int64(c.Transcode.MinMB)<<20
+}
+
+// TranscodeWhy: Grund, warum nicht umgewandelt wird (für Protokoll/Anzeige).
+func (c Config) TranscodeWhy(client string) string {
+	if !c.TranscodeOn(client) {
+		return "Umwandlung ausgeschaltet (Einstellungen) – Originaldatei"
+	}
+	return fmt.Sprintf("Datei kleiner als %s (Einstellungen) – Originaldatei", SizeLabel(c.Transcode.MinMB))
+}
+
+// SizeLabel: 512 → „512 MB“, 1536 → „1,5 GB“.
+func SizeLabel(mb int) string {
+	if mb < 1024 {
+		return strconv.Itoa(mb) + " MB"
+	}
+	s := strconv.FormatFloat(float64(mb)/1024, 'f', 1, 64)
+	s = strings.TrimSuffix(s, ".0")
+	return strings.Replace(s, ".", ",", 1) + " GB"
 }
 
 // JellyfinDefaultPort: Standardport von Jellyfin (die Apps schlagen ihn vor).

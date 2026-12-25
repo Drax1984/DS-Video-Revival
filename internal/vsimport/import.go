@@ -49,12 +49,15 @@ type Report struct {
 	Entries     int            `json:"entries"`
 	Matched     int            `json:"matched"`
 	BySuffix    int            `json:"by_suffix"` // über Ordner/Dateiname zugeordnet
+	ByName      int            `json:"by_name"`   // nur über den Dateinamen zugeordnet (eindeutig)
+	LibFiles    int            `json:"lib_files"` // Videos in der Bibliothek (0: nichts eingelesen)
 	Users       []UserReport   `json:"users"`
 	UnknownUIDs []int          `json:"unknown_uids,omitempty"`
 	Unmatched   []string       `json:"unmatched,omitempty"` // Beispiele
 	Applied     int            `json:"applied"`
 	Kept        int            `json:"kept"` // vorhandene neuere Positionen behalten
 	Done        bool           `json:"done"`
+	Removed     bool           `json:"removed,omitempty"` // Exportdatei danach gelöscht
 }
 
 type plan struct {
@@ -68,7 +71,7 @@ type plan struct {
 func Load(path string) (*Dump, error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, fmt.Errorf("Exportdatei nicht lesbar: %v", err)
+		return nil, fmt.Errorf("Exportdatei nicht lesbar: %w", err)
 	}
 	defer f.Close()
 	return Parse(f, wantTables)
@@ -116,6 +119,11 @@ func suffixKey(p string) string {
 	return strings.ToLower(p)
 }
 
+// nameKey: nur der Dateiname (eigener Schlüsselraum, beginnt mit \x00).
+func nameKey(p string) string {
+	return "\x00" + strings.ToLower(filepath.Base(filepath.ToSlash(p)))
+}
+
 // Analyze ordnet die Einträge den Dateien der Bibliothek zu (ohne zu ändern).
 func Analyze(d *Dump, lib *library.Index, opt Options) (Report, []plan, error) {
 	rep := Report{Tables: map[string]int{}}
@@ -144,18 +152,30 @@ func Analyze(d *Dump, lib *library.Index, opt Options) (Report, []plan, error) {
 			paths[*r[iID]] = *r[iPath]
 		}
 	}
-	// Dateien der Bibliothek: exakt und über „Ordner/Dateiname“ (eindeutig)
+	// Dateien der Bibliothek: exakt, über „Ordner/Dateiname“ und zuletzt nur
+	// über den Dateinamen (beides nur, wenn eindeutig – Ordner umbenannt oder
+	// Filme umsortiert)
 	exact := map[string]library.FileRef{}
-	suffix := map[string]library.FileRef{}
+	suffix, name := map[string]library.FileRef{}, map[string]library.FileRef{}
 	dup := map[string]bool{}
 	for _, f := range lib.FileRefs() {
-		exact[f.Path] = f
-		k := suffixKey(f.Path)
-		if _, ok := suffix[k]; ok {
-			dup[k] = true
+		if strings.Contains(f.Path, "://") { // TV-Mediathek
+			continue
 		}
-		suffix[k] = f
+		rep.LibFiles++
+		exact[f.Path] = f
+		for _, k := range []string{suffixKey(f.Path), nameKey(f.Path)} {
+			m := suffix
+			if strings.HasPrefix(k, "\x00") {
+				m = name
+			}
+			if _, ok := m[k]; ok {
+				dup[k] = true
+			}
+			m[k] = f
+		}
 	}
+	seenMiss := map[string]bool{}
 	from, to := strings.TrimRight(strings.TrimSpace(opt.From), "/"), strings.TrimRight(strings.TrimSpace(opt.To), "/")
 	users := map[int]*UserReport{}
 	unknown := map[int]bool{}
@@ -201,7 +221,15 @@ func Analyze(d *Dump, lib *library.Index, opt Options) (Report, []plan, error) {
 			}
 		}
 		if !ok {
-			if len(rep.Unmatched) < 10 {
+			k := nameKey(p)
+			if f2, ok2 := name[k]; ok2 && !dup[k] {
+				f, ok = f2, true
+				rep.ByName++
+			}
+		}
+		if !ok {
+			if len(rep.Unmatched) < 10 && !seenMiss[p] {
+				seenMiss[p] = true
 				rep.Unmatched = append(rep.Unmatched, p)
 			}
 			continue
@@ -256,10 +284,12 @@ func Apply(lib *library.Index, rep Report, plans []plan, overwrite bool) Report 
 
 // ExportScript: Befehl für DSM (Aufgabenplaner als root oder per SSH nach
 // „sudo -i“). Schreibt die DSM-Benutzer (Name:UID) und die drei Tabellen der
-// Video-Station-Datenbank in out, Fehlermeldungen in out.log.
-func ExportScript(out string) string {
+// Video-Station-Datenbank in out, Fehlermeldungen in out.log, und übergibt
+// beide dem Benutzer des Pakets (uid) – nur er darf sie lesen. „chmod 644“
+// allein half nicht: in freigegebenen Ordnern gelten die Windows-ACLs von DSM.
+func ExportScript(out string, uid int) string {
 	return `OUT="` + out + `"
 { awk -F: '$3>=1024 {print "-- dsvr-user " $1 ":" $3}' /etc/passwd
   sudo -u postgres pg_dump -d video_metadata --data-only -t video_file -t mapper -t watch_status
-} > "$OUT" 2> "$OUT.log"; chmod 644 "$OUT" "$OUT.log"`
+} > "$OUT" 2> "$OUT.log"; chown ` + strconv.Itoa(uid) + ` "$OUT" "$OUT.log"; chmod 600 "$OUT" "$OUT.log"`
 }

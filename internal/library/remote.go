@@ -35,6 +35,17 @@ type RemoteRef struct {
 	List bool   `json:"list,omitempty"`
 	Logo string `json:"logo,omitempty"` // Senderlogo (Adresse aus der Liste)
 	Live bool   `json:"live,omitempty"` // Livestream laut Liste (#EXTINF:-1)
+	// Program: Dienst im Transportstrom laut Liste (#EXTVLCOPT:program=…)
+	Program int `json:"program,omitempty"`
+}
+
+// LiveProgram: Programm (Dienst) eines Senders der Senderliste, 0 = keins
+// angegeben.
+func (f File) LiveProgram() int {
+	if f.Remote == nil || !f.Remote.List {
+		return 0
+	}
+	return f.Remote.Program
 }
 
 // Source: was FFmpeg bzw. ffprobe öffnet – Dateipfad oder Internetadresse.
@@ -150,9 +161,10 @@ type MediathekEntry struct {
 	Subtitle string
 	Website  string
 	// Senderliste: Staffel/Folge stehen fest (Platz in der Liste).
-	List bool
-	Logo string
-	Live bool
+	List    bool
+	Logo    string
+	Live    bool
+	Program int // Dienst im Transportstrom (#EXTVLCOPT:program=…)
 }
 
 // MediathekPath: Pseudo-Pfad einer Sendung (stabile Datei-ID).
@@ -179,6 +191,14 @@ func (ix *Index) SyncMediathek(lib int, es []MediathekEntry, configured, loaded 
 			if k := epKey(it.ShowID, it.Season); it.Episode > maxEp[k] {
 				maxEp[k] = it.Episode
 			}
+		}
+	}
+	// Bilder nach Adresse: bekommt eine Sendung einen neuen Schlüssel (z.B.
+	// Livestream mit neuem Datum), behält sie ihr Bild bzw. Senderlogo
+	byURL := map[string]*RemoteRef{}
+	for _, f := range ix.data.Files {
+		if r := f.Remote; r != nil && (r.Image != "" && ValidImage(r.Image) || r.Image == "" && r.ImageAt > 0) {
+			byURL[r.Abo+"\x00"+r.URL] = r
 		}
 	}
 	// vorläufige, eindeutige Nummer – die endgültige vergibt
@@ -208,6 +228,9 @@ func (ix *Index) SyncMediathek(lib int, es []MediathekEntry, configured, loaded 
 		}
 		ref := &RemoteRef{Abo: e.Abo, ID: e.ID, Channel: e.Channel, URL: e.URL, Subtitle: e.Subtitle, Website: e.Website,
 			List: e.List, Logo: e.Logo, Live: e.List && e.Live}
+		if e.List {
+			ref.Program = e.Program
+		}
 		if !e.List {
 			ref.TagSeason, ref.TagEpisode, ref.Part = e.Season, e.Episode, e.Part
 		}
@@ -224,6 +247,8 @@ func (ix *Index) SyncMediathek(lib int, es []MediathekEntry, configured, loaded 
 		}
 		if f != nil && f.Remote != nil && f.Remote.Website == ref.Website && f.Remote.Logo == ref.Logo { // Bild bleibt
 			ref.Image, ref.ImageAt = f.Remote.Image, f.Remote.ImageAt
+		} else if o := byURL[ref.Abo+"\x00"+ref.URL]; f == nil && o != nil && o.Website == ref.Website && o.Logo == ref.Logo {
+			ref.Image, ref.ImageAt = o.Image, o.ImageAt
 		}
 		meta := &Meta{Source: "mediathek", Summary: e.Summary, Released: time.Unix(t, 0).Format("2006-01-02"),
 			Runtime: int(e.Duration/60 + 0.5), Backdrop: ref.Image, Fetched: now}
@@ -425,6 +450,22 @@ type MediathekImage struct {
 	Logo  string
 	Title string
 	URL   string
+	// Livestream der TV-Mediathek: Senderlogo nach Titel bzw. Sender statt
+	// des Bildes der Sendungsseite; Image = bisheriges Bild (bleibt, solange
+	// kein Logo gefunden wird)
+	Live    bool
+	Channel string
+	Image   string
+}
+
+// LiveLogoSuffix: Kennzeichen der Senderlogos von Livestreams der
+// TV-Mediathek im Dateinamen (unterscheidet sie vom Bild der Sendungsseite
+// früherer Versionen).
+const LiveLogoSuffix = "-senderlogo"
+
+// LiveLogo: Bild ist ein Senderlogo eines Livestreams (siehe LiveLogoSuffix).
+func LiveLogo(p string) bool {
+	return strings.Contains(filepath.Base(p), LiveLogoSuffix)
 }
 
 // MediathekImageTargets: Folgen ohne Vorschaubild, neueste zuerst. Ohne Bild
@@ -436,24 +477,34 @@ func (ix *Index) MediathekImageTargets(retry, listRetry time.Duration) []Mediath
 	var out []MediathekImage
 	for _, f := range ix.data.Files {
 		r := f.Remote
-		if r == nil || r.Website == "" && r.Logo == "" && !r.List {
+		if r == nil {
+			continue
+		}
+		live := !r.List && f.IsLive()
+		if r.Website == "" && r.Logo == "" && !r.List && !live {
 			continue
 		}
 		wait := retry
-		if r.List {
+		if r.List || live {
 			wait = listRetry // Senderlogos: bald erneut versuchen (Receiver aus, Netz)
 		}
-		if r.Image != "" {
-			if ValidImage(r.Image) {
-				continue
-			}
-		} else if r.ImageAt > 0 && time.Since(time.Unix(r.ImageAt, 0)) < wait {
+		recent := r.ImageAt > 0 && time.Since(time.Unix(r.ImageAt, 0)) < wait
+		switch {
+		case r.Image != "" && ValidImage(r.Image) && (!live || LiveLogo(r.Image)):
+			continue
+		case live && r.Image != "" && ValidImage(r.Image) && recent: // noch ohne Logo
+			continue
+		case r.Image == "" && recent:
 			continue
 		}
 		name := strings.ReplaceAll(strings.TrimPrefix(f.Path, MediathekFolder+"/"), "/", "-")
-		t := MediathekImage{FileID: f.ID, Name: name, Website: r.Website, Logo: r.Logo, Abo: r.Abo, Time: f.MTime, List: r.List, URL: r.URL}
+		t := MediathekImage{FileID: f.ID, Name: name, Website: r.Website, Logo: r.Logo, Abo: r.Abo, Time: f.MTime, List: r.List, URL: r.URL,
+			Live: live}
+		if live {
+			t.Image = r.Image
+		}
 		if it := ix.data.Items[f.ItemID]; it != nil {
-			t.Title = it.Title
+			t.Title, t.Channel = it.Title, it.Channel
 		}
 		out = append(out, t)
 	}
@@ -506,6 +557,9 @@ func (ix *Index) MediathekImageFiles() map[string]bool {
 		if sh.ChannelBackdrop != "" {
 			out[sh.ChannelBackdrop] = true
 		}
+		if sh.ChannelLogo != "" {
+			out[sh.ChannelLogo] = true
+		}
 	}
 	return out
 }
@@ -522,18 +576,26 @@ func (ix *Index) MediathekShowTargets(retry time.Duration) []MediathekShow {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
 	byShow := map[int][]*File{}
+	vod := map[int]bool{} // Serie mit Sendungen (nicht nur Livestreams)
 	for _, f := range ix.data.Files {
-		if f.Remote == nil || f.Remote.Website == "" {
+		it := ix.data.Items[f.ItemID]
+		if it == nil {
 			continue
 		}
-		if it := ix.data.Items[f.ItemID]; it != nil {
-			byShow[it.ShowID] = append(byShow[it.ShowID], f)
+		if !f.IsLive() {
+			vod[it.ShowID] = true
 		}
+		if f.Remote == nil || f.Remote.Website == "" || f.IsLive() {
+			continue
+		}
+		byShow[it.ShowID] = append(byShow[it.ShowID], f)
 	}
 	var out []MediathekShow
 	for id, fs := range byShow {
 		sh := ix.data.Shows[id]
-		if sh == nil || sh.PosterPath() != "" || sh.ChannelPosterAt > 0 && time.Since(time.Unix(sh.ChannelPosterAt, 0)) < retry {
+		// Serien nur aus Livestreams: Senderlogo (listPosters), nicht das Bild
+		// der Seite (zeigt oft die laufende Sendung)
+		if sh == nil || !vod[id] || sh.PosterPath() != "" || sh.ChannelPosterAt > 0 && time.Since(time.Unix(sh.ChannelPosterAt, 0)) < retry {
 			continue
 		}
 		sort.Slice(fs, func(i, j int) bool { return fs[i].MTime > fs[j].MTime })
@@ -549,9 +611,9 @@ func (ix *Index) MediathekShowTargets(retry time.Duration) []MediathekShow {
 	return out
 }
 
-// ListShowPoster: Serie einer Senderliste – Logos der ersten Sender für
-// Plakat und Banner, soweit die Serie keine eigenen hat (hochgeladen,
-// Metadaten).
+// ListShowPoster: Serie einer Senderliste (oder nur aus Livestreams der
+// TV-Mediathek) – Logos der ersten Sender für Plakat und Banner, soweit die
+// Serie keine eigenen hat (hochgeladen, Metadaten).
 type ListShowPoster struct {
 	ShowID          int
 	Logos           []string // Vorschaubilder der ersten Sender mit Logo, in Listenfolge
@@ -559,10 +621,17 @@ type ListShowPoster struct {
 	Backdrop        bool     // Banner aus den Logos nötig
 	CurrentPoster   string   // bisheriges Plakat (ChannelPoster)
 	CurrentBackdrop string   // bisheriges Banner (ChannelBackdrop)
+	// Serie nur aus Livestreams der TV-Mediathek: ein Logo statt mehrerer –
+	// das zum Namen der Serie („ARD Live“ → ARD), sonst das des ersten Senders
+	Live        bool
+	Title       string   // Name der Serie
+	Names       []string // Titel und Sender der Livestreams (Prüfung des Namens)
+	CurrentLogo string   // bisheriges Logo zum Namen (ChannelLogo)
 }
 
-// ListShowPosters: Serien aus Senderlisten, die Plakat oder Banner aus den
-// Logos bekommen (höchstens max Logos je Serie).
+// ListShowPosters: Serien aus Senderlisten bzw. nur aus Livestreams der
+// TV-Mediathek, die Plakat oder Banner aus den Logos bekommen (höchstens max
+// Logos je Serie).
 func (ix *Index) ListShowPosters(max int) []ListShowPoster {
 	ix.mu.RLock()
 	defer ix.mu.RUnlock()
@@ -570,17 +639,28 @@ func (ix *Index) ListShowPosters(max int) []ListShowPoster {
 		n     int
 		image string
 	}
-	eps, other := map[int][]ep{}, map[int]bool{}
+	eps, other, lists := map[int][]ep{}, map[int]bool{}, map[int]bool{}
+	names := map[int][]string{}
 	for _, f := range ix.data.Files {
 		it := ix.data.Items[f.ItemID]
 		if it == nil || it.ShowID == 0 {
 			continue
 		}
-		if f.Remote == nil || !f.Remote.List {
+		live := f.Remote != nil && !f.Remote.List && f.IsLive() // Livestream der TV-Mediathek
+		if f.Remote == nil || !f.Remote.List && !live {
 			other[it.ShowID] = true
 			continue
 		}
-		eps[it.ShowID] = append(eps[it.ShowID], ep{it.Episode, f.Remote.Image})
+		img := f.Remote.Image
+		if live && !LiveLogo(img) { // noch das Bild der Sendungsseite
+			img = ""
+		}
+		if f.Remote.List {
+			lists[it.ShowID] = true
+		} else {
+			names[it.ShowID] = append(names[it.ShowID], it.Title, it.Channel)
+		}
+		eps[it.ShowID] = append(eps[it.ShowID], ep{it.Episode, img})
 	}
 	var out []ListShowPoster
 	for id, es := range eps {
@@ -589,6 +669,7 @@ func (ix *Index) ListShowPosters(max int) []ListShowPoster {
 			continue
 		}
 		t := ListShowPoster{ShowID: id, CurrentPoster: sh.ChannelPoster, CurrentBackdrop: sh.ChannelBackdrop,
+			Live: !lists[id], Title: sh.Title, Names: names[id], CurrentLogo: sh.ChannelLogo,
 			Poster: !(sh.CustomPoster != "" && ValidImage(sh.CustomPoster) || sh.Poster != "" && ValidImage(sh.Poster) ||
 				sh.Meta != nil && ValidImage(sh.Meta.Poster)),
 			Backdrop: !(sh.CustomBackdrop != "" && ValidImage(sh.CustomBackdrop) || sh.Meta != nil && ValidImage(sh.Meta.Backdrop))}
@@ -601,12 +682,23 @@ func (ix *Index) ListShowPosters(max int) []ListShowPoster {
 				t.Logos = append(t.Logos, e.image)
 			}
 		}
-		if len(t.Logos) > 0 {
+		if len(t.Logos) > 0 || t.Live { // Livestreams: auch ohne Logo (altes Bild der Seite weg)
 			out = append(out, t)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ShowID < out[j].ShowID })
 	return out
+}
+
+// SetShowChannelLogo merkt sich das Senderlogo zum Namen einer Serie nur aus
+// Livestreams.
+func (ix *Index) SetShowChannelLogo(id int, p string) {
+	ix.mu.Lock()
+	defer ix.mu.Unlock()
+	if sh := ix.data.Shows[id]; sh != nil && sh.ChannelLogo != p {
+		sh.ChannelLogo = p
+		_ = ix.saveLocked()
+	}
 }
 
 // SetShowChannelBackdrop merkt sich das Banner aus den Senderlogos.

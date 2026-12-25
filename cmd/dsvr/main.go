@@ -109,6 +109,7 @@ func cmdServe(args []string) error {
 	if err != nil {
 		return fmt.Errorf("Konfiguration %s: %w", *cfgPath, err)
 	}
+	setLocalZone(cfg.Timezone)
 	// data_dir leer → Ordner der Konfigurationsdatei; relativ → relativ zu diesem.
 	if cfg.DataDir == "" {
 		cfg.DataDir = filepath.Dir(*cfgPath)
@@ -167,7 +168,11 @@ func cmdServe(args []string) error {
 		log.Printf("Analyse nicht möglich (weder ffprobe noch ffmpeg) – Auflösung/Laufzeit bleiben leer")
 	}
 	srv.HLS = stream.NewHLSManager(ffmpeg, filepath.Join(cfg.DataDir, "tmp", "hls"), cfg.MaxTranscodes)
+	srv.HLS.OnLiveInput = func(src string, in stream.LiveInput) { // Senderlisten: Bild beim nächsten Start ggf. unverändert
+		lib.LearnLiveInput(src, in.Codec, in.Field, in.Width, in.Height, in.FPS)
+	}
 	srv.HLS.HWAccel = cfg.HWAccel
+	srv.HLS.LiveQuality = cfg.LiveQuality
 	srv.Offline = stream.NewOfflineManager(srv.HLS, filepath.Join(cfg.DataDir, "offline"))
 	srv.Offline.FFprobe = func() string { return srv.FFprobe }
 	// Mediathek: abonnierte Sendungen (MediathekViewWeb), alle 3 Stunden abgeglichen.
@@ -179,7 +184,9 @@ func cmdServe(args []string) error {
 	}
 	srv.CacheDir = filepath.Join(cfg.DataDir, "cache")
 	srv.Mediathek.ImageDir = filepath.Join(cfg.DataDir, "cache", "mediathek")
-	srv.Mediathek.EPGDir = filepath.Join(cfg.DataDir, "cache", "epg")
+	// Bilder der laufenden Sendungen (bis 0.7.2) – Livestreams zeigen jetzt das
+	// Senderlogo
+	_ = os.RemoveAll(filepath.Join(cfg.DataDir, "cache", "epg"))
 	srv.Mediathek.ListDir = filepath.Join(cfg.DataDir, "playlists") // hochgeladene Senderlisten
 	srv.Mediathek.LogoIndexFile = filepath.Join(cfg.DataDir, "cache", "senderlogos.json")
 	srv.Mediathek.EpisodeFile = filepath.Join(cfg.DataDir, "cache", "mediathek-folgen.json") // Staffel/Folge laut Sender
@@ -523,4 +530,18 @@ func cmdProbe(args []string) error {
 		return err
 	}
 	return probe.Run(probe.Options{Base: *base, Account: *account, Password: pw, Device: *device, Raw: *raw, Verbose: *verbose, Insecure: *insecure, Out: os.Stdout})
+}
+
+// setLocalZone: Ohne lesbare Zeitzone des Systems (DSM: /etc/localtime fehlt
+// dem Paketbenutzer teils) rechnet Go in UTC – Uhrzeiten im Protokoll und in
+// „Jetzt 20:15–21:45“ (Programm der Livesender) lägen eine Stunde daneben.
+// Dann gilt die Zeitzone aus der Konfiguration (Standard Europe/Berlin).
+func setLocalZone(name string) {
+	if zone, _ := time.Now().Zone(); zone != "UTC" || name == "" {
+		return
+	}
+	if loc, err := time.LoadLocation(name); err == nil {
+		time.Local = loc
+		log.Printf("Zeitzone: %s (System ohne Zeitzone)", name)
+	}
 }

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"dsvideorevival/internal/config"
 	"dsvideorevival/internal/library"
 	"dsvideorevival/internal/stream"
 	"dsvideorevival/internal/vs"
@@ -565,9 +566,12 @@ func (h *Handler) mediaSources(x *req, it library.Item, files []library.File, op
 	if opts != nil {
 		prof = opts.Profile
 	}
-	canTranscode := h.S.HLS != nil && h.S.HLS.FFmpeg != ""
+	hasFF := h.S.HLS != nil && h.S.HLS.FFmpeg != ""
 	progressive := opts != nil && prof.progressiveOnly()
 	for _, f := range files {
+		// Einstellungen: Umwandlung für Jellyfin-Apps aus bzw. Datei unter der
+		// Mindestgröße – nur Direktwiedergabe anbieten (Original).
+		canTranscode := hasFF && (f.IsRemote() || h.S.Cfg().TranscodeFile(config.ClientJellyfin, f.Size))
 		cont := fileContainer(f)
 		vcodec, acodec := "", ""
 		if f.Probe != nil && f.Probe.OK {
@@ -968,7 +972,7 @@ func (h *Handler) streamFile(x *req, itemID string, download bool) {
 	defer h.S.Conns().End(key, true)
 	w, done := h.track(x, makeID(kItem, uint64(it.ID)), f.Size)
 	defer done()
-	stream.ServeRaw(vs.GuardWriter(w, gone), x.r, f.Source())
+	stream.ServeRawProgram(vs.GuardWriter(w, gone), x.r, f.Source(), f.LiveProgram())
 }
 
 // ---------- HLS (Umwandlung) ----------
@@ -1059,6 +1063,11 @@ func (h *Handler) hlsStart(x *req, itemID string) (*stream.Job, string, bool) {
 	}
 	if vs.LiveListEntry(f) {
 		return h.liveStart(x, f, it, skey, sig)
+	}
+	if cfg := h.S.Cfg(); !f.IsRemote() && !cfg.TranscodeFile(config.ClientJellyfin, f.Size) {
+		log.Printf("jellyfin: HLS für %q abgelehnt: %s", x.sess.Account, cfg.TranscodeWhy(config.ClientJellyfin))
+		jsonError(x.w, http.StatusForbidden, cfg.TranscodeWhy(config.ClientJellyfin))
+		return nil, "", false
 	}
 	if f.Probe.NeedsProbe(h.S.FFprobe) && h.S.FFprobe != "" {
 		f.Probe = library.ProbeFile(h.S.FFprobe, f)
@@ -1183,6 +1192,7 @@ func (h *Handler) liveStart(x *req, f library.File, it library.Item, skey, sig s
 	}
 	audio := stream.LiveAudio(p, want)
 	h.stopSession(skey)
+	d.Program = f.LiveProgram()
 	j, err := h.S.HLS.StartLive(x.sess.Account, f.Source(), d, audio)
 	if err != nil {
 		log.Printf("jellyfin: Livestream für %q nicht gestartet: %v", x.sess.Account, err)

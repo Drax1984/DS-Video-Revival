@@ -59,7 +59,7 @@ func (h *Handler) serveMedia(w http.ResponseWriter, r *http.Request) {
 			defer h.S.Conns().End(key, true)
 			w = vs.GuardWriter(w, gone)
 		}
-		stream.ServeRaw(w, r, p.path)
+		stream.ServeRawProgram(w, r, p.path, p.program)
 		return
 	}
 	c, err := r.Cookie(mediaCookie)
@@ -99,6 +99,7 @@ func (h *Handler) serveMedia(w http.ResponseWriter, r *http.Request) {
 
 type rawToken struct {
 	path    string
+	program int // Sender einer Senderliste: nur dieses Programm (tsfilter.go)
 	account string
 	key     string // Verbindung (Sitzung)
 	created time.Time
@@ -125,6 +126,11 @@ type libEntry struct {
 	Channel     string   `json:"channel,omitempty"`  // TV-Aufnahmen
 	Recorded    string   `json:"recorded,omitempty"` // TV-Aufnahmen
 	Paths       []string `json:"paths,omitempty"`    // nur für DSM-Administratoren: Datei- bzw. Serienpfade
+	// für die Filter (libfilter.go)
+	Type   string `json:"type,omitempty"`   // movie | series | single | live
+	Orig   bool   `json:"orig,omitempty"`   // Originalton (nicht deutsch)
+	Subs   bool   `json:"subs,omitempty"`   // mit Untertiteln
+	Height int    `json:"height,omitempty"` // Bildhöhe (größte der Folgen)
 }
 
 func metaYear(m *library.Meta, fallback int) int {
@@ -177,12 +183,21 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 		eps, _ := h.lib(sess).Items(library.Query{Kind: "episode", LibraryID: libID})
 		count := map[int]int{}
 		epPaths := map[int][]string{}
+		info, remote := map[int]*filterInfo{}, map[int]bool{}
+		dirs := subDirs{}
 		for _, e := range eps {
 			count[e.ShowID]++
-			if dsmAdmin {
-				for _, f := range h.S.Lib.Files(e) {
+			fi := info[e.ShowID]
+			if fi == nil {
+				fi = &filterInfo{}
+				info[e.ShowID] = fi
+			}
+			for _, f := range h.S.Lib.Files(e) {
+				if dsmAdmin {
 					epPaths[e.ShowID] = append(epPaths[e.ShowID], f.Path)
 				}
+				fi.add(f, e.Title, dirs)
+				remote[e.ShowID] = remote[e.ShowID] || f.IsRemote()
 			}
 		}
 		for _, sh := range shows {
@@ -192,6 +207,12 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			e.Poster = imgURL("tvshow", sh.ID, "poster", sh.PosterPath())
 			e.MyRating = mine[ratingKey("tvshow", sh.ID)]
 			e.Paths = showDirs(epPaths[sh.ID])
+			fi := info[sh.ID]
+			if fi == nil {
+				fi = &filterInfo{}
+			}
+			fi.apply(&e)
+			e.Type = showType(*fi, sh, remote[sh.ID])
 			out = append(out, e)
 		}
 	default:
@@ -199,6 +220,7 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			kind = "movie"
 		}
 		items, _ := h.lib(sess).Items(library.Query{Kind: kind, LibraryID: libID})
+		dirs := subDirs{}
 		for _, it := range items {
 			e := libEntry{ID: it.ID, Kind: it.Kind, Title: it.Title, Year: metaYear(it.Info(), it.Year), Added: it.AddedAt,
 				Channel: it.Channel, Recorded: it.Recorded}
@@ -206,12 +228,16 @@ func (h *Handler) library(w http.ResponseWriter, r *http.Request, sess auth.Sess
 			e.Title = it.DisplayTitle()
 			e.Poster = imgURL(it.Kind, it.ID, "poster", it.PosterPath())
 			e.MyRating = mine[ratingKey(it.Kind, it.ID)]
-			if dsmAdmin {
-				for _, f := range h.S.Lib.Files(it) {
-					if !f.IsRemote() {
-						e.Paths = append(e.Paths, f.Path)
-					}
+			var fi filterInfo
+			for _, f := range h.S.Lib.Files(it) {
+				if dsmAdmin && !f.IsRemote() {
+					e.Paths = append(e.Paths, f.Path)
 				}
+				fi.add(f, it.Title, dirs)
+			}
+			fi.apply(&e)
+			if it.Kind == "movie" {
+				e.Type = "movie"
 			}
 			out = append(out, e)
 		}
@@ -327,13 +353,44 @@ func (h *Handler) fileInfos(it library.Item, account string, caps stream.Caps) [
 		}
 		ws, _ := h.S.Lib.Watch(account, f.ID)
 		fi := fileInfo{ID: f.ID, Name: library.FileName(it, f), Size: f.Size, Probe: f.Probe, Position: ws.Position,
-			Plan: stream.Decide(f.Probe, f.Source(), caps)}
+			Plan: h.webPlan(f, caps)}
 		if f.Remote != nil {
 			fi.Channel, fi.Website = f.Remote.Channel, f.Remote.Website
 		}
 		out = append(out, fi)
 	}
 	return out
+}
+
+// webPlan: Wiedergabeplan für die Weboberfläche – mit den Einstellungen
+// „Umwandlung“ (aus bzw. Datei kleiner als die Mindestgröße: Original).
+func (h *Handler) webPlan(f library.File, caps stream.Caps) stream.Decision {
+	d := stream.Decide(f.Probe, f.Source(), caps)
+	c := h.S.Cfg()
+	if d.Mode != stream.ModeDirect && !f.IsRemote() && !vs.LiveListEntry(f) && !c.TranscodeFile(config.ClientWeb, f.Size) {
+		d = stream.Decision{Mode: stream.ModeDirect, CopyVideo: true, CopyAudio: true, Client: caps.Name, Reason: c.TranscodeWhy(config.ClientWeb)}
+	}
+	return d
+}
+
+// liveView: laufende Sendung eines Livesenders für die Weboberfläche.
+type liveView struct {
+	Title     string `json:"title"`
+	Subtitle  string `json:"subtitle,omitempty"`
+	Text      string `json:"text,omitempty"`
+	Start     int64  `json:"start"`
+	End       int64  `json:"end"`
+	NextTitle string `json:"next_title,omitempty"`
+	NextStart int64  `json:"next_start,omitempty"`
+	Source    string `json:"source,omitempty"`
+}
+
+func (h *Handler) liveView(itemID int) *liveView {
+	n, ok := h.S.Lib.LiveNow(itemID)
+	if !ok || n.Title == "" {
+		return nil
+	}
+	return &liveView{Title: n.Title, Subtitle: n.Subtitle, Text: n.Text, Start: n.Start, End: n.End, NextTitle: n.NextTitle, NextStart: n.NextStart, Source: n.Source}
 }
 
 func clientCaps(r *http.Request) stream.Caps {
@@ -372,12 +429,14 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 			// Reihenfolge von Hand (TV-Mediathek): verschiebbar, Platz festgelegt
 			Orderable bool `json:"orderable,omitempty"`
 			Pinned    bool `json:"pinned,omitempty"`
+			// Livesender: laufende Sendung (Programm von ARD/ZDF bzw. Receiver)
+			Live *liveView `json:"live,omitempty"`
 		}
 		var list []ep
 		orderable := false
 		for _, e := range eps {
 			x := ep{ID: e.ID, Season: e.Season, Episode: e.Episode, Title: e.EpisodeTitle(), Files: h.fileInfos(e, sess.Account, caps),
-				Orderable: newest && !isList && h.S.Lib.Orderable(e.ID), Pinned: e.Pin != nil}
+				Orderable: newest && !isList && h.S.Lib.Orderable(e.ID), Pinned: e.Pin != nil, Live: h.liveView(e.ID)}
 			orderable = orderable || x.Orderable
 			if m := e.Info(); m != nil && !m.NotFound { // mit Angaben von Hand
 				x.Summary, x.Released = m.Summary, m.Released
@@ -409,7 +468,7 @@ func (h *Handler) item(w http.ResponseWriter, r *http.Request, sess auth.Session
 	}
 	writeJSON(w, map[string]any{"id": it.ID, "kind": it.Kind, "title": title, "show": show, "season": it.Season, "episode": it.Episode, "custom_title": it.CustomTitle, "custom_poster": it.CustomPoster != "", "custom_backdrop": it.CustomBackdrop != "", "year": metaYear(it.Info(), it.Year),
 		"channel": it.Channel, "recorded": it.Recorded, "meta": it.Info(), "fsk": fsk, "fsk_manual": fskManual, "auto": it.AutoInfo(), "edit": it.Edit,
-		"show_id": it.ShowID, "orderable": it.Kind == "episode" && h.S.Lib.Orderable(it.ID), "pinned": it.Pin != nil,
+		"show_id": it.ShowID, "orderable": it.Kind == "episode" && h.S.Lib.Orderable(it.ID), "pinned": it.Pin != nil, "live": h.liveView(it.ID),
 		"deletable": h.S.IsAppAdmin(sess) && it.Kind != "tvshow" && len(it.FileIDs) > 0 && !h.remoteItem(it), "recycle": recycleAvailable(h.firstFilePath(it)),
 		"my_rating": h.S.Lib.Ratings(sess.Account)[ratingKey(it.Kind, it.ID)],
 		"poster":    imgURL(it.Kind, it.ID, "poster", it.PosterPath()), "backdrop": imgURL(it.Kind, it.ID, "backdrop", it.BackdropPath()),
@@ -435,7 +494,9 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 		FileID int     `json:"file_id"`
 		Client string  `json:"client"`
 		Start  float64 `json:"start"`
-		Force  string  `json:"force"` // "transcode" erzwingt H.264
+		// "transcode" erzwingt H.264 (Knopf „Umwandeln“), "direct" die
+		// Originaldatei (anderer Player: VLC, Infuse, IINA …)
+		Force string `json:"force"`
 	}
 	if json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&req) != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
@@ -450,6 +511,16 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 	if req.Client == "apple" {
 		caps = stream.CapsApple
 	}
+	if vs.LiveListEntry(f) && req.Force == "direct" { // anderer Player (VLC …): Original-Strom direkt
+		tok := stream.NewStreamID()
+		h.mu.Lock()
+		h.raw[tok] = rawToken{path: f.Source(), program: f.LiveProgram(), account: sess.Account, key: sess.Key, created: time.Now()}
+		h.mu.Unlock()
+		h.S.Conns().Play(sess.Key, tok, h.playTitle(sess, f))
+		writeJSON(w, map[string]any{"mode": stream.ModeDirect, "reason": "Senderliste, unverändert durchgereicht", "token": tok,
+			"url": "/dsvr/media/raw/" + tok + "/live.ts"})
+		return
+	}
 	if vs.LiveListEntry(f) { // Senderliste ohne HLS (z.B. Sat-Receiver): Live-HLS
 		if h.S.HLS == nil {
 			http.Error(w, stream.ErrNoFFmpeg.Error(), http.StatusServiceUnavailable)
@@ -457,6 +528,7 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 		}
 		p := f.Probe
 		d := stream.LiveDecision(p, caps)
+		d.Program = f.LiveProgram()
 		j, err := h.S.HLS.StartLive(sess.Account, f.Source(), d, stream.LiveAudio(p, -1))
 		if err != nil {
 			w.WriteHeader(http.StatusServiceUnavailable)
@@ -471,9 +543,17 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 		f.Probe = library.ProbeFile(h.S.FFprobe, f)
 		h.S.Lib.SetProbe(f.ID, f.Probe)
 	}
-	d := stream.Decide(f.Probe, f.Source(), caps)
-	if req.Force == "transcode" {
+	d := h.webPlan(f, caps)
+	canTC := h.S.Cfg().TranscodeOn(config.ClientWeb) && h.S.HLS != nil && h.S.HLS.FFmpeg != ""
+	switch req.Force {
+	case "transcode":
+		if !h.S.Cfg().TranscodeOn(config.ClientWeb) {
+			jsonErr(w, http.StatusConflict, "Umwandlung für die Weboberfläche ist ausgeschaltet (Einstellungen).")
+			return
+		}
 		d = stream.Decision{Mode: stream.ModeTranscode, Reason: "manuell erzwungen"}
+	case "direct":
+		d = stream.Decision{Mode: stream.ModeDirect, Reason: "anderer Player – Originaldatei"}
 	}
 	name := filepath.Base(f.Path)
 	if stream.IsRemoteHLS(f.Source()) { // Livestream: HLS des Senders (hls.js/nativ)
@@ -486,7 +566,7 @@ func (h *Handler) play(w http.ResponseWriter, r *http.Request, sess auth.Session
 		h.mu.Unlock()
 		h.S.Conns().Play(sess.Key, tok, h.playTitle(sess, f))
 		writeJSON(w, map[string]any{"mode": d.Mode, "reason": d.Reason, "token": tok,
-			"url": "/dsvr/media/raw/" + tok + "/" + name, "start": req.Start})
+			"url": "/dsvr/media/raw/" + tok + "/" + name, "start": req.Start, "can_transcode": canTC && !f.IsRemote()})
 		return
 	}
 	if h.S.HLS == nil {

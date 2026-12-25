@@ -43,16 +43,16 @@ type Manager struct {
 	logoMu        sync.Mutex
 	logoIdx       *logoIndex
 	logoTried     time.Time
-	FFmpeg        func() string // zum Verkleinern der Bilder (optional)
+	showLogoTried map[string]time.Time // Logo zum Namen einer Live-Serie: letzter Fehlversuch
+	FFmpeg        func() string        // zum Verkleinern der Bilder (optional)
 	// Programm der Livesender (epg.go)
-	EPGDir     string // Bilder der laufenden Sendungen (leer = keine)
-	epgMu      sync.Mutex
-	epgNext    map[int]time.Time // Folge → frühester nächster Versuch
-	epgErr     map[string]string // Abo → letzter Fehler
-	epgDead    map[string]time.Time
-	epgCleaned time.Time
-	zdfTok     string
-	OnChange   func() // neue Folgen/Serien (Plakate suchen)
+	epgMu     sync.Mutex
+	epgNext   map[int]time.Time // Folge → frühester nächster Versuch
+	epgErr    map[string]string // Abo → letzter Fehler
+	epgDead   map[string]time.Time
+	pctvChans map[string]pctvChanList // Broadway: Senderliste je Gerät (epg.go)
+	zdfTok    string
+	OnChange  func() // neue Folgen/Serien (Plakate suchen)
 	// Offizielle Staffel/Folge (zdfinfo.go)
 	EpisodeFile   string // Zwischenspeicher (leer = nur im Speicher)
 	ZDFGraphQLURL string // leer = zdfGraphQLURL (Tests)
@@ -147,6 +147,7 @@ func (m *Manager) Refresh() {
 	if m.logoIdx == nil || len(m.logoIdx.TV) == 0 {
 		m.logoTried = time.Time{} // Senderdatenbank gleich erneut laden
 	}
+	m.showLogoTried = nil
 	m.logoMu.Unlock()
 	m.mu.Lock()
 	m.logosNow = true
@@ -394,6 +395,9 @@ func Select(raw []Entry, cfg config.Mediathek, a config.MediathekAbo, since int6
 		}
 		for _, c := range kept {
 			day := time.Unix(c.e.Timestamp, 0).Format("2006-01-02")
+			if c.e.Duration <= 0 && strings.Contains(strings.ToLower(c.url), ".m3u8") {
+				day = "live" // Livestream: Datum wechselt täglich, der Sender bleibt derselbe
+			}
 			h := sha1.Sum([]byte(k + "|" + day))
 			out = append(out, library.MediathekEntry{
 				Abo: a.ID, Show: a.ShowName(), Key: hex.EncodeToString(h[:8]), ID: c.e.ID, Channel: c.e.Channel,

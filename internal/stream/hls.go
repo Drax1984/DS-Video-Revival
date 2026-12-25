@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -35,10 +36,20 @@ type HLSManager struct {
 	srcInfos     map[string]srcInfo // Farbraum und Höhe je Quelldatei
 	h264Checked  bool
 	h264Args     []string // erprobter Software-H.264-Encoder (nil = keiner)
+	// OnLiveInput: Bildangaben der Quelle eines Livestreams, sobald FFmpeg sie
+	// meldet (Senderlisten: beim nächsten Start Bild ggf. unverändert).
+	OnLiveInput func(src string, in LiveInput)
+	// LiveQuality: Umwandlung von Livestreams – "auto" (Standard; schafft die
+	// NAS es nicht in Echtzeit, ab dem nächsten Start sparsam), "full" (bis
+	// 1080p) oder "light" (sparsam: bis 720p, 25 Bilder/s, schnellste Stufe).
+	LiveQuality string
+	liveNoHW    bool // VAAPI für Livestreams fehlgeschlagen
+	liveSlow    bool // Livestream lief zu langsam (auto → sparsam)
 }
 
 // Job is one running conversion.
 type Job struct {
+	outTime  atomic.Int64 // Livestream: erzeugte Spielzeit in µs (-progress)
 	ID       string
 	Account  string
 	Src      string
@@ -1203,11 +1214,15 @@ func (m *HLSManager) servePlaylist(w http.ResponseWriter, r *http.Request, j *Jo
 	p := filepath.Join(j.Dir, "index.m3u8")
 	deadline := time.Now().Add(60 * time.Second)
 	liveSince := time.Now()
+	need, maxWait := liveStartSegments(r), 15*time.Second
+	if need > liveStartSegs {
+		maxWait = 25 * time.Second
+	}
 	for {
 		if b, err := os.ReadFile(p); err == nil && (strings.Contains(string(b), ".m4s") || strings.Contains(string(b), ".ts\n")) {
 			// Livestream: erst ein paar Segmente sammeln, sonst holt der Player
-			// die Erzeugung sofort ein und stockt (höchstens 20 s warten).
-			if !j.Decision.Live || liveSegments(b) >= liveStartSegs || j.finished() || time.Since(liveSince) > 15*time.Second {
+			// die Erzeugung sofort ein und stockt (VLC: mehr, liveStartSegsVLC).
+			if !j.Decision.Live || liveSegments(b) >= need || j.finished() || time.Since(liveSince) > maxWait {
 				break
 			}
 		}
@@ -1219,7 +1234,7 @@ func (m *HLSManager) servePlaylist(w http.ResponseWriter, r *http.Request, j *Jo
 			http.Error(w, msg, http.StatusInternalServerError)
 			return
 		}
-		if time.Now().After(deadline) || r.Context().Err() != nil || j.Decision.Live && time.Since(liveSince) > 30*time.Second {
+		if time.Now().After(deadline) || r.Context().Err() != nil || j.Decision.Live && time.Since(liveSince) > maxWait+15*time.Second {
 			http.Error(w, "Zeitüberschreitung beim Start der Umwandlung", http.StatusGatewayTimeout)
 			return
 		}

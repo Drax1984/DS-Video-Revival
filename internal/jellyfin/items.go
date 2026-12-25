@@ -478,9 +478,6 @@ func (h *Handler) imagePath(e entry, typ string) string {
 	switch e.kind {
 	case kItem:
 		it := e.it
-		if p := h.S.Lib.LiveImage(it.ID); p != "" { // Livestream: Bild der laufenden Sendung
-			return p
-		}
 		if it.Kind == "episode" {
 			if typ != "primary" && typ != "thumb" {
 				return ""
@@ -511,31 +508,12 @@ func (h *Handler) imagePath(e entry, typ string) string {
 	case kShow, kSeason:
 		switch typ {
 		case "primary":
-			if p := h.showLiveImage(e.sh, false); p != "" {
-				return p
-			}
 			return e.sh.PosterPath()
 		case "backdrop", "thumb":
-			if p := h.showLiveImage(e.sh, true); p != "" {
-				return p
-			}
 			return valid(e.sh.BackdropPath())
 		}
 	}
 	return ""
-}
-
-// showLiveImage: Serie nur aus einem Livestream der TV-Mediathek – Bild der
-// laufenden Sendung, solange kein eigenes hochgeladen ist.
-func (h *Handler) showLiveImage(sh library.Show, backdrop bool) string {
-	custom := sh.CustomPoster
-	if backdrop {
-		custom = sh.CustomBackdrop
-	}
-	if custom != "" && library.ValidImage(custom) {
-		return ""
-	}
-	return h.S.Lib.ShowLiveImage(sh.ID, backdrop)
 }
 
 // imageTag: fälschungssicherer Bild-Tag (HMAC über Pfad und Änderungszeit).

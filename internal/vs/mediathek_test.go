@@ -408,22 +408,34 @@ func TestSenderliste(t *testing.T) {
 	if resp, b := get(id, "raw"); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "video/mp2t" || len(b) == 0 || b[0] != 0x47 {
 		t.Fatalf("raw: %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
-	// DS video für Android TV fordert „raw“ an: bekommt „hls“ (eigener Player
-	// statt des Players des Fernsehers, der am MPEG-TS scheiterte)
-	form = url.Values{"api": {"SYNO.VideoStation2.Streaming"}, "version": {"1"}, "method": {"open"}, "_sid": {sid},
-		"file": {`{"id":` + strconv.Itoa(fid) + `}`}, "raw": {`{}`}}
-	req, _ = http.NewRequest("POST", ts.URL+"/webapi/entry.cgi", strings.NewReader(form.Encode()))
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("User-Agent", "TV DS video 1.1.8 rv:10085 (Dalvik/2.1.0 (Linux; U; Android 10; BRAVIA 4K UR3 Build/QTG3.200305.006.S292))")
-	resp, err = http.DefaultClient.Do(req)
-	if err != nil {
-		t.Fatal(err)
+	// DS video für Android TV fordert „raw“ an: Standard ist der Original-Strom
+	// direkt an den Player (VLC …); mit „live_tv_hls“ bekommt sie „hls“ (eigener
+	// Player statt des Players des Fernsehers, der am MPEG-TS scheiterte)
+	tvOpen := func() map[string]any {
+		form := url.Values{"api": {"SYNO.VideoStation2.Streaming"}, "version": {"1"}, "method": {"open"}, "_sid": {sid},
+			"file": {`{"id":` + strconv.Itoa(fid) + `}`}, "raw": {`{}`}}
+		req, _ := http.NewRequest("POST", ts.URL+"/webapi/entry.cgi", strings.NewReader(form.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		req.Header.Set("User-Agent", "TV DS video 1.1.8 rv:10085 (Dalvik/2.1.0 (Linux; U; Android 10; BRAVIA 4K UR3 Build/QTG3.200305.006.S292))")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var tv map[string]any
+		_ = json.NewDecoder(resp.Body).Decode(&tv)
+		resp.Body.Close()
+		return tv
 	}
-	var tv map[string]any
-	_ = json.NewDecoder(resp.Body).Decode(&tv)
-	resp.Body.Close()
-	if d, _ := tv["data"].(map[string]any); d == nil || d["format"] != "hls" {
-		t.Fatalf("Android TV, raw: %v", tv)
+	if d, _ := tvOpen()["data"].(map[string]any); d == nil || d["format"] != "raw" {
+		t.Fatalf("Android TV, raw (Standard): %v", d)
+	} else if st, _ := s.Streams.Get(d["stream_id"].(string), "anna"); st == nil || st.HLSJob != "" {
+		t.Fatalf("Android TV: FFmpeg gestartet")
+	}
+	tc := *s.Cfg()
+	tc.LiveTVHLS = true
+	s.SetCfg(tc)
+	if d, _ := tvOpen()["data"].(map[string]any); d == nil || d["format"] != "hls" {
+		t.Fatalf("Android TV, raw mit HLS-Einstellung: %v", d)
 	} else if st, _ := s.Streams.Get(d["stream_id"].(string), "anna"); st == nil || st.HLSJob == "" {
 		t.Fatalf("Android TV: keine Live-HLS")
 	} else if resp, b := get(d["stream_id"].(string), "hls"); resp.StatusCode != 200 || !strings.Contains(string(b), "#EXTM3U") {
